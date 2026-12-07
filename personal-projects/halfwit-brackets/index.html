@@ -546,25 +546,37 @@ setInterval(renderBar,1000);
 {const v=document.getElementById('hvid');if(v){if(reduced())v.removeAttribute('autoplay'),v.pause();else{const pp=()=>v.play().catch(()=>{});new IntersectionObserver(es=>es[0].isIntersecting?pp():v.pause()).observe(v);pp()}}}
 
 const tbEl=document.getElementById('tb');new ResizeObserver(()=>document.documentElement.style.setProperty('--tb',tbEl.offsetHeight+'px')).observe(tbEl);
-/* scroll detents: the page lands on the bracket; leaving it takes a deliberate push (harder toward the footer) */
-{const board=document.getElementById('board'),field=document.getElementById('field'),det2=document.getElementById('detent'),ring=document.getElementById('detbar'),arr=document.getElementById('detarr'),DOWN=1530,UP=1530,C=119.4;let acc=0,dir=0,lock=0,rt;
- const yb=()=>board.getBoundingClientRect().top+scrollY-tbEl.offsetHeight-16;
- const yf=()=>field.getBoundingClientRect().top+scrollY-tbEl.offsetHeight;
- const go=top=>window.scrollTo({top,behavior:reduced()?'auto':'smooth'});
+/* page wheel: on desktop the page runs its own smooth scroll so it can land on the bracket mid-gesture;
+   leaving the bracket (up or down) takes a deliberate push shown by the corner ring */
+{const board=document.getElementById('board'),field=document.getElementById('field'),det2=document.getElementById('detent'),ring=document.getElementById('detbar'),arr=document.getElementById('detarr'),DOWN=1530,UP=1530,C=119.4;
+ let acc=0,dir=0,lock=0,rt,tgt=null,raf=0,last=0;
+ const yb=()=>Math.round(board.getBoundingClientRect().top+scrollY-tbEl.offsetHeight-16);
+ const yf=()=>Math.max(0,Math.round(field.getBoundingClientRect().top+scrollY-tbEl.offsetHeight));
+ const maxY=()=>document.documentElement.scrollHeight-innerHeight;
  const reset=()=>{acc=0;dir=0;ring.style.strokeDashoffset=C;det2.hidden=true};
+ const step=t=>{const dt=last?Math.min(64,t-last):16.7;last=t;const y=scrollY,dy=tgt-y;
+  if(Math.abs(dy)<.6||reduced()){window.scrollTo({top:tgt,behavior:'instant'});raf=0;last=0;tgt=null;return}
+  const k=1-Math.pow(1-.16,dt/16.7);let mv=dy*k;if(Math.abs(mv)<1)mv=Math.sign(dy)*Math.min(1,Math.abs(dy));
+  window.scrollTo({top:y+mv,behavior:'instant'});raf=requestAnimationFrame(step)};
+ const glide=to=>{tgt=Math.max(0,Math.min(maxY(),to));if(!raf){last=0;raf=requestAnimationFrame(step)}};
  window.addEventListener('wheel',e=>{
-  if(e.ctrlKey||e.metaKey||innerWidth<=1000||!document.getElementById('modal').hidden)return;
-  if(e.target.closest&&(e.target.closest('#con')||(live&&e.target.closest('#scroll'))||e.target.closest('.tdet')))return;
-  const d=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?innerHeight:1);if(!d)return;
-  const y=scrollY,b=yb(),now=performance.now(),at=Math.abs(y-b)<=3,maxY=document.documentElement.scrollHeight-innerHeight,zb=Math.min(160,(maxY-b)/2),za=Math.min(160,(b-yf())/2);
-  const near=at||(y>b&&y-b<zb)||(y<b&&b-y<za),away=(d>0&&y>=b-3)||(d<0&&y<=b+3);
-  if(now<lock){if((near&&away)||(d>0&&y<b&&y+d>b)||(d<0&&y>b&&y+d<b))e.preventDefault();return}
-  if(d>0&&y<b-3&&y+d>b){e.preventDefault();go(b);lock=now+550;reset();return}
-  if(d<0&&y>b+3&&y+d<b){e.preventDefault();go(b);lock=now+550;reset();return}
-  if(near&&away){e.preventDefault();if(!at)go(b);const sd=Math.sign(d);if(sd!==dir){acc=0;dir=sd}acc+=Math.abs(d);const T=dir>0?DOWN:UP;
+  if(e.ctrlKey||e.metaKey||innerWidth<=1000||!FINE||!document.getElementById('modal').hidden)return;
+  if(e.target.closest&&(e.target.closest('#con')||(live&&e.target.closest('#scroll'))))return;
+  if(e.shiftKey||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;
+  const d=e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?innerHeight:1);if(!d)return;
+  e.preventDefault();
+  const now=performance.now(),b=yb(),base=tgt??scrollY;
+  if(now<lock)return;
+  const at=Math.abs(base-b)<=2,zb=Math.min(160,(maxY()-b)/2),za=Math.min(160,(b-yf())/2);
+  const near=at||(base>b&&base-b<zb)||(base<b&&b-base<za),away=(d>0&&base>=b-2)||(d<0&&base<=b+2);
+  if(near&&away){if(!at)glide(b);const sd=Math.sign(d);if(sd!==dir){acc=0;dir=sd}acc+=Math.abs(d);const T=dir>0?DOWN:UP;
    det2.hidden=false;arr.innerHTML=dir>0?IC.d:IC.u;ring.style.strokeDashoffset=C*(1-Math.min(1,acc/T));clearTimeout(rt);rt=setTimeout(reset,700);
-   if(acc>=T){const up=dir<0;reset();lock=now+800;go(up?Math.max(0,yf()):document.documentElement.scrollHeight-innerHeight)}}
- },{passive:false})}
+   if(acc>=T){const up=dir<0;reset();lock=now+500;glide(up?yf():maxY())}return}
+  let n=base+d;
+  if((base<b-2&&n>=b)||(base>b+2&&n<=b)){n=b;lock=now+380;reset()}
+  glide(n)},{passive:false});
+ window.addEventListener('scroll',()=>{if(!raf)tgt=null},{passive:true});
+}
 function render(){resolve();renderHead();renderCon();renderBracket();renderTeams();save()}
 /* actions */
 let UNDO=[],REDO=[];const snap=()=>JSON.stringify({P:st.P,sel:st.sel});
