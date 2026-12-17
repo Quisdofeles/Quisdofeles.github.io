@@ -22,6 +22,14 @@ $buildDir = Join-Path $env:USERPROFILE ".substrate-build"
 if (git -C $repo tag --list $tag) { throw "Tag $tag already exists" }
 if (-not (Test-Path "$keyDir\substrate-updater.key")) { throw "Signing key not found in $keyDir" }
 
+# A window opened before Rust or the GitHub CLI was installed doesn't know where they are:
+# add their usual folders, and stop now (before changing anything) if either is still missing.
+# (A missing program doesn't set $LASTEXITCODE, so Assert-Ok below can't catch it.)
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:ProgramFiles\GitHub CLI;$env:PATH"
+foreach ($tool in "cargo", "gh") {
+  if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool not found: install it or open a new window" }
+}
+
 $ErrorActionPreference = "Continue" # native tools write progress to stderr
 function Assert-Ok($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed" } }
 
