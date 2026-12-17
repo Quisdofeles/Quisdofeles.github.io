@@ -29,6 +29,6 @@ npx tauri dev
 powershell -ExecutionPolicy Bypass -File scripts/release.ps1 0.2.0
 ```
 
-The script pushes the tag `substrate-v0.2.0`. GitHub Actions (`.github/workflows/substrate-release.yml` at the repo root) then builds and signs the installer and publishes the release. Installed copies update themselves on their next launch, or when you click Check for updates in the tray.
+The script builds and signs the installer on this PC (about 1–2 minutes), pushes the tag `substrate-v0.2.0`, and publishes a GitHub Release with the installer, its `.sig` signature and `latest.json`. Installed copies update themselves on their next launch, or when you click Check for updates in the tray.
 
-The updater signing key is not in this repo. It's stored in the GitHub secrets `SUBSTRATE_SIGNING_KEY` and `SUBSTRATE_SIGNING_KEY_PASSWORD`, with a backup copy at `%USERPROFILE%\.tauri\`.
+The updater signing key is not in this repo. It lives in `%USERPROFILE%\.tauri\`, and the GitHub secrets `SUBSTRATE_SIGNING_KEY` and `SUBSTRATE_SIGNING_KEY_PASSWORD` hold a copy. Those secrets are used by the backup workflow (`.github/workflows/substrate-release.yml` at the repo root), which you run by hand from the Actions tab if this PC isn't available.

@@ -1,12 +1,15 @@
-# Builds the Substrate:. Windows installer and publishes a GitHub Release
-# whenever a tag like "substrate-v0.2.0" is pushed (scripts/release.ps1 does this).
-# The installed app reads latest.json from the newest release to update itself.
-name: Substrate release
+# BACKUP release path for Substrate:. Normal releases are built on the dev PC by
+# personal-projects/substrate/scripts/release.ps1 (faster). Use this only if that PC is
+# unavailable: push a tag like "substrate-v0.2.0" (with matching versions), then run this
+# workflow by hand from the Actions tab and enter the tag.
+name: Substrate release (backup)
 
 on:
-  push:
-    tags:
-      - "substrate-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build, e.g. substrate-v0.2.0"
+        required: true
 
 concurrency:
   group: substrate-release
@@ -22,11 +25,13 @@ jobs:
         working-directory: personal-projects/substrate
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
 
       - name: Check tag matches app version
         shell: pwsh
         run: |
-          $tagVersion = "${{ github.ref_name }}".Replace("substrate-v", "")
+          $tagVersion = "${{ inputs.tag }}".Replace("substrate-v", "")
           $appVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           if ($tagVersion -ne $appVersion) {
             throw "Tag version $tagVersion does not match tauri.conf.json version $appVersion"
@@ -54,7 +59,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.SUBSTRATE_SIGNING_KEY_PASSWORD }}
         with:
           projectPath: personal-projects/substrate
-          tagName: ${{ github.ref_name }}
+          tagName: ${{ inputs.tag }}
           releaseName: "Substrate:. v__VERSION__"
           releaseBody: "Substrate:. v__VERSION__. Installed copies update themselves automatically. For a first install, download the -setup.exe below."
           releaseDraft: false
