@@ -12,7 +12,10 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
 use windows_sys::Win32::System::Threading::GetSystemTimes;
+
+const DRIVE_FIXED: u32 = 3;
 
 #[derive(Serialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +31,39 @@ pub struct Metrics {
     pub cpu_temp: Option<i64>,
     /// "on" | "off" (not set up) | "starting" — lets the widget offer the enable button.
     pub cpu_temp_status: &'static str,
+    /// Fixed (internal) drives, e.g. C: and D:.
+    pub drives: Vec<Drive>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Drive {
+    /// Drive letter with colon, e.g. "C:".
+    pub name: String,
+    pub used_gb: f32,
+    pub total_gb: f32,
+}
+
+/// Space used on every fixed drive (internal disks; not USB sticks, network or optical).
+fn drives() -> Vec<Drive> {
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u32)
+        .filter(|i| mask & (1 << i) != 0)
+        .filter_map(|i| {
+            let letter = (b'A' + i as u8) as char;
+            let root: Vec<u16> = format!("{letter}:\\\0").encode_utf16().collect();
+            if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_FIXED {
+                return None;
+            }
+            let (mut free_caller, mut total, mut free) = (0u64, 0u64, 0u64);
+            let ok = unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut free_caller, &mut total, &mut free) };
+            (ok != 0 && total > 0).then(|| Drive {
+                name: format!("{letter}:"),
+                used_gb: (total - free) as f32 / 1_073_741_824.0,
+                total_gb: total as f32 / 1_073_741_824.0,
+            })
+        })
+        .collect()
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -51,6 +87,8 @@ pub fn spawn(app: AppHandle) {
             let mut last = system_times();
             let mut helper_started = false;
             let mut missing = 0u32;
+            let mut disks: Vec<Drive> = Vec::new();
+            let mut tick = 0u64;
             loop {
                 std::thread::sleep(Duration::from_secs(1));
                 let state = app.state::<AppState>();
@@ -122,6 +160,13 @@ pub fn spawn(app: AppHandle) {
                         missing = 0;
                     }
                 }
+                // Disk space changes slowly: re-read every 10 s.
+                if tick % 10 == 0 {
+                    disks = drives();
+                }
+                tick += 1;
+                m.drives = disks.clone();
+
                 let _ = app.emit("substrate:metrics", m);
             }
         })

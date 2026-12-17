@@ -1,10 +1,13 @@
-// Frame geometry. Placeholder values: change these to restyle the frame.
-// All values are CSS pixels per monitor.
+// Frame geometry, in CSS pixels per monitor.
+// The media fills the whole screen; the frame is two glass strips floating over it,
+// inset from the edges of the monitor's work area (the part the taskbar doesn't cover).
 export const FRAME = {
-  top: 36,
-  bottom: 36,
-  left: 20,
-  right: 20,
+  /** Gap between a strip and the screen edge. */
+  inset: 12,
+  /** Height of each strip. */
+  bar: 34,
+  /** Padding inside a strip. */
+  pad: 16,
 };
 
 /** Widget slots in the frame. The bottom-right corner holds the controls. */
@@ -12,11 +15,11 @@ export const SLOTS = ["top-left", "top-center", "top-right", "bottom-left", "bot
 export type SlotId = (typeof SLOTS)[number];
 
 export const SLOT_NAMES: Record<SlotId, string> = {
-  "top-left": "Top left",
-  "top-center": "Top centre",
-  "top-right": "Top right",
-  "bottom-left": "Bottom left",
-  "bottom-center": "Bottom centre",
+  "top-left": "top left",
+  "top-center": "top centre",
+  "top-right": "top right",
+  "bottom-left": "bottom left",
+  "bottom-center": "bottom centre",
 };
 
 export interface Rect {
@@ -24,22 +27,4 @@ export interface Rect {
   y: number;
   width: number;
   height: number;
-}
-
-/** The viewport inside one monitor area (CSS px, window coordinates). */
-export function viewportOf(area: Rect): Rect {
-  return {
-    x: area.x + FRAME.left,
-    y: area.y + FRAME.top,
-    width: Math.max(1, area.width - FRAME.left - FRAME.right),
-    height: Math.max(1, area.height - FRAME.top - FRAME.bottom),
-  };
-}
-
-export function union(rects: Rect[]): Rect {
-  const x = Math.min(...rects.map((r) => r.x));
-  const y = Math.min(...rects.map((r) => r.y));
-  const right = Math.max(...rects.map((r) => r.x + r.width));
-  const bottom = Math.max(...rects.map((r) => r.y + r.height));
-  return { x, y, width: right - x, height: bottom - y };
 }

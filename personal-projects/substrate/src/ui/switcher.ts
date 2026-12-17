@@ -174,7 +174,7 @@ export class Switcher {
   private updateCaption() {
     const item = this.items[this.index];
     if (!item) {
-      this.caption.innerHTML = `<div class="name">Add media</div><div class="sub">images · videos · shaders · scenes</div>`;
+      this.caption.innerHTML = `<div class="name">Add media</div><div class="sub">images │ videos │ shaders │ 3d scenes</div>`;
       this.fits.style.display = "none";
       return;
     }

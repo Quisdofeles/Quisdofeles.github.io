@@ -11,10 +11,11 @@ import { createContext } from "./render/gl";
 import { createSource } from "./render/sources";
 import { EFFECTS, findEffect, DEFAULT_EFFECT } from "./render/effects/registry";
 import { TRANSITIONS, findTransition, DEFAULT_TRANSITION } from "./render/transitions/registry";
-import { FRAME, SLOTS, SLOT_NAMES, union, viewportOf, type Rect, type SlotId } from "./ui/layout";
+import "@fontsource-variable/martian-mono/wdth.css";
+import { FRAME, SLOTS, SLOT_NAMES, type Rect, type SlotId } from "./ui/layout";
 import { openPanel } from "./ui/panel";
 import { Switcher } from "./ui/switcher";
-import { WIDGETS, findWidget, type WidgetInstance } from "./widgets/registry";
+import { WIDGETS, findWidget, upgradeWidgets, type WidgetInstance } from "./widgets/registry";
 
 const canvas = document.getElementById("stage") as HTMLCanvasElement;
 const uiRoot = document.getElementById("ui")!;
@@ -98,8 +99,9 @@ class Wall {
       const old = keys.map((k) => all[k]).find((v) => v?.media) ?? (keys.length ? all[keys[0]] : undefined);
       all[SHARED] = old
         ? structuredClone(old)
-        : { media: null, effect: DEFAULT_EFFECT, transition: DEFAULT_TRANSITION, widgets: { "top-left": "brand" } };
+        : { media: null, effect: DEFAULT_EFFECT, transition: DEFAULT_TRANSITION, widgets: { "top-left": "brand", "bottom-left": "system" } };
     }
+    upgradeWidgets((all[SHARED].widgets ??= {})); // old one-number widgets become System data
     return all[SHARED];
   }
   private saveView() {
@@ -121,10 +123,10 @@ class Wall {
     const dpr = window.devicePixelRatio || 1;
     [this.config, this.media] = await Promise.all([api.getConfig(), api.listMedia()]);
 
-    // Monitor areas (CSS px) and the viewport (union of each monitor's inner rect).
+    // The media fills the whole window (full bleed, under the taskbar too, like any wallpaper);
+    // each monitor's frame floats over it inside that monitor's work area.
     const rects = this.info.monitors.map((m) => ({ x: m.x / dpr, y: m.y / dpr, width: m.width / dpr, height: m.height / dpr }));
-    const vp = union(rects.map(viewportOf));
-    this.viewport.rect = { x: Math.round(vp.x * dpr), y: Math.round(vp.y * dpr), width: Math.round(vp.width * dpr), height: Math.round(vp.height * dpr) };
+    this.viewport.rect = { x: 0, y: 0, width: Math.round(canvas.clientWidth * dpr), height: Math.round(canvas.clientHeight * dpr) };
     this.info.monitors.forEach((m, i) => this.buildArea(m.key, rects[i]));
 
     // Pointer position for shaders (iMouse), in viewport device px with origin bottom-left.
@@ -180,19 +182,18 @@ class Wall {
     el.className = "area";
     Object.assign(el.style, { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` });
 
+    // Two glass strips floating over the media (geometry in layout.ts, look in styles.css).
     const top = document.createElement("header");
     top.className = "frame-bar top";
     const bottom = document.createElement("footer");
     bottom.className = "frame-bar bottom";
-    Object.assign(top.style, { height: `${FRAME.top}px`, padding: `0 ${FRAME.right}px 0 ${FRAME.left}px` });
-    Object.assign(bottom.style, { height: `${FRAME.bottom}px`, padding: `0 ${FRAME.right}px 0 ${FRAME.left}px` });
 
     const slots = new Map<SlotId, HTMLElement>();
     for (const id of SLOTS) {
       const s = document.createElement("div");
       s.className = "slot";
       s.dataset.slot = id;
-      s.dataset.label = SLOT_NAMES[id].toLowerCase();
+      s.dataset.label = `// ${SLOT_NAMES[id]}`;
       s.addEventListener("click", (e) => {
         if (!this.editing) return;
         e.stopPropagation();
@@ -223,7 +224,7 @@ class Wall {
 
     const hint = document.createElement("div");
     hint.className = "hint";
-    hint.innerHTML = "no media yet<br>middle-click or press <b>media</b> to choose";
+    hint.innerHTML = "no media loaded<br>middle-click anywhere, or press <b>media</b>";
 
     el.append(top, bottom, hint);
     uiRoot.append(el);
@@ -353,7 +354,7 @@ class Wall {
   private pickWidget(area: Area, slot: SlotId) {
     const placed = (this.view().widgets ??= {});
     const isTop = slot.startsWith("top");
-    const x = slot.endsWith("left") ? FRAME.left : slot.endsWith("right") ? undefined : area.rect.width / 2 - 120;
+    const x = slot.endsWith("left") ? FRAME.inset : slot.endsWith("right") ? undefined : area.rect.width / 2 - 130;
     openPanel(
       area.el,
       {
@@ -361,8 +362,8 @@ class Wall {
         current: placed[slot] ?? "",
         options: [{ id: "", label: "Empty" }, ...WIDGETS.map((w) => ({ id: w.id, label: w.name }))],
         anchor: {
-          ...(isTop ? { top: FRAME.top + 8 } : { bottom: FRAME.bottom + 8 }),
-          ...(x === undefined ? { right: FRAME.right } : { left: x }),
+          ...(isTop ? { top: FRAME.inset + FRAME.bar + 8 } : { bottom: FRAME.inset + FRAME.bar + 8 }),
+          ...(x === undefined ? { right: FRAME.inset } : { left: x }),
         },
       },
       (id) => {

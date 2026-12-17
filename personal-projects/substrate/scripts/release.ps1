@@ -72,7 +72,7 @@ $latestPath = "$buildDir\release\bundle\latest.json"
 # Commit, tag, push.
 $paths = @("personal-projects/substrate", ".github/workflows/substrate-release.yml")
 git -C $repo add -- $paths
-git -C $repo commit -q -m "Substrate:. v$Version" -- $paths; Assert-Ok "Commit"
+git -C $repo commit -q -m "Substrate:. v$Version" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" -- $paths; Assert-Ok "Commit"
 git -C $repo tag $tag
 git -C $repo push -q origin HEAD; Assert-Ok "Push"
 git -C $repo push -q origin $tag; Assert-Ok "Tag push"

@@ -42,6 +42,8 @@ export interface Metrics {
   vramTotalGb?: number;
   cpuTemp?: number;
   cpuTempStatus: "on" | "off" | "starting";
+  /** Internal drives, e.g. C: and D:. */
+  drives: { name: string; usedGb: number; totalGb: number }[];
 }
 
 export type FitMode = "fill" | "fit" | "stretch";

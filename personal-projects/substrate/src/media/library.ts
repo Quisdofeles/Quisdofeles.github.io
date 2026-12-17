@@ -8,19 +8,19 @@ const THUMB_W = 480;
 
 export function subtitle(item: MediaItem): string {
   const m = item.meta ?? {};
-  const size = m.width && m.height ? ` · ${m.width}×${m.height}` : "";
+  const size = m.width && m.height ? ` │ ${m.width}×${m.height}` : "";
   switch (item.kind) {
     case "video": {
       const d = m.duration ?? 0;
-      const len = d ? ` · ${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, "0")}` : "";
-      return `Video${len}${size}`;
+      const len = d ? ` │ ${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, "0")}` : "";
+      return `video${len}${size}`;
     }
     case "image":
-      return `Image${size}`;
+      return `image${size}`;
     case "shader":
-      return "Shader · animated";
+      return "shader │ live";
     case "scene":
-      return "Scene · animated";
+      return "3d scene │ live";
   }
 }
 

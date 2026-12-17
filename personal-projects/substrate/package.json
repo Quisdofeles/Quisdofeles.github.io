@@ -1,7 +1,7 @@
 {
   "name": "substrate",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource-variable/martian-mono": "^5.3.1",
     "@tauri-apps/api": "^2.13.0",
     "three": "^0.187.0"
   },
