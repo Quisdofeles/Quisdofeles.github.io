@@ -4,10 +4,11 @@
    Tokens
    - glass:  pure black at ~42% with a heavy blur; never a tinted near-black.
    - ink:    white at three strengths (text, secondary, structure).
-   - signal: the one colour, #ff5a6e. Marks state only: hot load, the active item, the cursor.
+   - no colour: the media supplies all of it. State is shown with brightness and brackets.
    - type:   Martian Mono throughout; narrower widths for dense readouts, wider for the wordmark.
-   - shape:  strips and panels have two clipped corners (top-left, bottom-right) and a signal
-             tick on the leading edge, like a readout bezel. No rounded pills. */
+   - shape:  strips and panels have two clipped corners (top-left, bottom-right) and a white
+             tick on the leading edge, like a readout bezel. No rounded pills.
+   - numbers never move: every value sits in a fixed-width cell (see widgets/registry.ts). */
 
 :root {
   --glass: rgba(0, 0, 0, 0.42);
@@ -18,7 +19,6 @@
   --ink: rgba(255, 255, 255, 0.9);
   --ink-dim: rgba(255, 255, 255, 0.5);
   --ink-faint: rgba(255, 255, 255, 0.24);
-  --signal: #ff5a6e;
   --mono: "Martian Mono Variable", "Cascadia Mono", Consolas, monospace;
   --cut: 9px; /* chamfer size */
   --inset: 12px; /* keep in step with FRAME in layout.ts */
@@ -48,9 +48,9 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 }
 .frame-bar.top { top: var(--inset); }
 .frame-bar.bottom { bottom: var(--inset); }
-/* Signal tick on the leading edge of each strip. */
+/* Tick on the leading edge of each strip. */
 .frame-bar::before {
-  content: ""; position: absolute; top: 50%; width: 2px; height: 12px; margin-top: -6px; background: var(--signal);
+  content: ""; position: absolute; top: 50%; width: 2px; height: 12px; margin-top: -6px; background: var(--ink-dim);
 }
 .frame-bar.top::before { left: 0; }
 .frame-bar.bottom::before { right: 0; }
@@ -63,7 +63,7 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .area.editing .slot { outline: 1px dashed var(--edge-strong); outline-offset: 5px; cursor: pointer; }
 .area.editing .slot:empty::after { content: attr(data-label); color: var(--ink-faint); padding: 0 6px; }
 .area.editing .slot:empty { flex-shrink: 0; }
-.area.editing .slot:hover { outline-color: var(--signal); }
+.area.editing .slot:hover { outline-color: var(--ink); }
 
 /* ---------- Controls: bracketed commands ---------- */
 .controls { display: flex; gap: 6px; }
@@ -74,17 +74,13 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .ctl:hover { color: var(--ink); }
 .ctl:hover::before, .ctl:hover::after { color: var(--ink-faint); }
 .ctl.on { color: var(--ink); }
-.ctl.on::before, .ctl.on::after { color: var(--signal); }
-.ctl:focus-visible { outline: 1px solid var(--signal); outline-offset: 2px; }
+.ctl.on::before, .ctl.on::after { color: var(--ink-dim); }
+.ctl:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
 
 /* ---------- Widgets ---------- */
 .widget { white-space: nowrap; }
 
-.widget.brand { display: inline-flex; align-items: center; gap: 3px; }
 .widget.brand .word { color: var(--ink); font-weight: 600; font-stretch: 112.5%; letter-spacing: 0.06em; }
-.widget.brand .cursor { width: 0.6em; height: 1.1em; background: var(--signal); animation: blink 1.1s steps(1) infinite; }
-@keyframes blink { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .widget.brand .cursor { animation: none; } }
 
 /* System data: label, load bar, value, extra — repeated, with │ between groups. */
 .widget.sys { display: inline-flex; align-items: center; gap: 10px; font-stretch: 87.5%; }
@@ -93,13 +89,14 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .ro .k { color: var(--ink-dim); }
 .ro .bar { position: relative; width: 28px; height: 3px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
 .ro .bar > span { position: absolute; inset: 0 auto 0 0; background: var(--ink); transition: width 0.6s ease-out; }
+/* Values sit in fixed-width, right-aligned cells, so 9% → 10% never nudges its neighbours. */
+.ro .v, .ro .x { display: inline-block; text-align: right; }
 .ro .v { color: var(--ink); }
 .ro .x { color: var(--ink-dim); }
-.ro.hot .bar > span { background: var(--signal); }
-.ro.hot .v { color: var(--signal); }
+.ro .x:empty { display: none; }
 .sep { color: var(--ink-faint); }
 .disks { display: inline-flex; align-items: center; gap: 14px; }
-.ro .act { background: none; border: 0; padding: 0; font: inherit; color: var(--signal); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.ro .act { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 
 /* ---------- Empty state ---------- */
 .hint {
@@ -136,7 +133,7 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .panel .opt::before { content: ">"; color: transparent; }
 .panel .opt:hover { background: rgba(255, 255, 255, 0.06); color: var(--ink); }
 .panel .opt.current { color: var(--ink); }
-.panel .opt.current::before { color: var(--signal); }
+.panel .opt.current::before { color: var(--ink); }
 .panel .opt small { margin-left: auto; padding-left: 16px; font-size: 10px; color: var(--ink-faint); }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .panel, .switcher { animation: none; } }
@@ -157,14 +154,14 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
   cursor: pointer; pointer-events: auto;
 }
 .card img, .card video { width: 100%; height: 100%; object-fit: cover; display: block; }
-.card.center { border: 2px solid var(--signal); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 30px 90px rgba(0, 0, 0, 0.65); }
+.card.center { border: 2px solid rgba(255, 255, 255, 0.85); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 30px 90px rgba(0, 0, 0, 0.65); }
 .card .placeholder {
   width: 100%; height: 100%; display: grid; place-items: center;
   font-size: 12px; color: var(--ink-dim);
   background: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 4px), #000;
 }
 .card.add .placeholder { font-size: 12px; color: var(--ink); }
-.card.add .placeholder span { display: block; font-size: 30px; font-weight: 300; margin-bottom: 12px; text-align: center; color: var(--signal); }
+.card.add .placeholder span { display: block; font-size: 30px; font-weight: 300; margin-bottom: 12px; text-align: center; color: var(--ink); }
 .switcher .caption { position: absolute; left: 0; right: 0; text-align: center; pointer-events: none; }
 .switcher .caption .name { font-size: 15px; font-weight: 600; font-stretch: 100%; line-height: 1.4; color: var(--ink); }
 .switcher .caption .sub { margin-top: 6px; font-size: 11px; font-stretch: 87.5%; color: var(--ink-dim); }
@@ -179,5 +176,5 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .switcher .fits button::before, .switcher .fits button::after { color: transparent; }
 .switcher .fits button:hover { color: var(--ink); }
 .switcher .fits button.on { color: var(--ink); }
-.switcher .fits button.on::before, .switcher .fits button.on::after { color: var(--signal); }
+.switcher .fits button.on::before, .switcher .fits button.on::after { color: var(--ink-dim); }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
