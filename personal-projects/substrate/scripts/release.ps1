@@ -14,6 +14,10 @@ $repo = (git -C $app rev-parse --show-toplevel).Trim()
 $tag = "substrate-v$Version"
 if (git -C $repo tag --list $tag) { throw "Tag $tag already exists" }
 
+# Pick up commits pushed from elsewhere (other projects share this repo).
+git -C $repo pull --rebase --autostash -q origin main
+if ($LASTEXITCODE -ne 0) { throw "Could not sync with GitHub; resolve that first" }
+
 $utf8 = New-Object System.Text.UTF8Encoding $false
 function Set-Version($file, $pattern, $replacement) {
   $text = [IO.File]::ReadAllText($file)
@@ -26,13 +30,17 @@ Set-Version "$app\src-tauri\tauri.conf.json" '"version":\s*"[^"]*"' "`"version`"
 Set-Version "$app\src-tauri\Cargo.toml" '(?m)^version\s*=\s*"[^"]*"' "version = `"$Version`""
 
 # Refresh lock files so they carry the new version.
+$ErrorActionPreference = "Continue" # native tools write progress to stderr
 Push-Location $app; npm install --package-lock-only --silent; Pop-Location
-Push-Location "$app\src-tauri"; cargo metadata --format-version 1 --offline *> $null; Pop-Location
+Push-Location "$app\src-tauri"; cargo update --workspace --offline 2>&1 | Out-Null; Pop-Location
+if ($LASTEXITCODE -ne 0) { throw "Could not refresh Cargo.lock" }
 
 $paths = @("personal-projects/substrate", ".github/workflows/substrate-release.yml")
 git -C $repo add -- $paths
 git -C $repo commit -m "Substrate:. v$Version" -- $paths
 git -C $repo tag $tag
-git -C $repo push origin HEAD
-git -C $repo push origin $tag
+git -C $repo push -q origin HEAD
+if ($LASTEXITCODE -ne 0) { throw "Push failed" }
+git -C $repo push -q origin $tag
+if ($LASTEXITCODE -ne 0) { throw "Tag push failed" }
 Write-Host "Pushed $tag. Build progress: https://github.com/Quisdofeles/Quisdofeles.github.io/actions"
