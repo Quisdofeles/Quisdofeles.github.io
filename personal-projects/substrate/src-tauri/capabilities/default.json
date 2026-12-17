@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Wallpaper windows: receive events and call Substrate's own commands only.",
+  "windows": ["wall-*"],
+  "permissions": ["core:default"]
+}

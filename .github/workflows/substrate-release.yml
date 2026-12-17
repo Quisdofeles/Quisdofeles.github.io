@@ -1,0 +1,62 @@
+# Builds the Substrate:. Windows installer and publishes a GitHub Release
+# whenever a tag like "substrate-v0.2.0" is pushed (scripts/release.ps1 does this).
+# The installed app reads latest.json from the newest release to update itself.
+name: Substrate release
+
+on:
+  push:
+    tags:
+      - "substrate-v*"
+
+concurrency:
+  group: substrate-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: personal-projects/substrate
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check tag matches app version
+        shell: pwsh
+        run: |
+          $tagVersion = "${{ github.ref_name }}".Replace("substrate-v", "")
+          $appVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($tagVersion -ne $appVersion) {
+            throw "Tag version $tagVersion does not match tauri.conf.json version $appVersion"
+          }
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: personal-projects/substrate/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "personal-projects/substrate/src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.SUBSTRATE_SIGNING_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.SUBSTRATE_SIGNING_KEY_PASSWORD }}
+        with:
+          projectPath: personal-projects/substrate
+          tagName: ${{ github.ref_name }}
+          releaseName: "Substrate:. v__VERSION__"
+          releaseBody: "Substrate:. v__VERSION__. Installed copies update themselves automatically. For a first install, download the -setup.exe below."
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
