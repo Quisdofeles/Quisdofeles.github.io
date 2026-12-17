@@ -59,4 +59,4 @@ jobs:
           releaseBody: "Substrate:. v__VERSION__. Installed copies update themselves automatically. For a first install, download the -setup.exe below."
           releaseDraft: false
           prerelease: false
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
