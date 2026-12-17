@@ -5,3 +5,6 @@ src-tauri/gen/
 # Never commit updater signing keys
 *.key
 *.key.pub
+
+# Reference material (other people's work, large files): local only, never published
+reference/

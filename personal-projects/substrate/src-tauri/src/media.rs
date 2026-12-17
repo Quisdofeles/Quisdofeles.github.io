@@ -1,0 +1,306 @@
+//! The media library: files in %USERPROFILE%\Substrate, plus a thumbnail cache.
+//!
+//! Kinds: image (png/jpg/webp/gif/bmp/avif), video (mp4/webm/mov/m4v/mkv),
+//! shader (.glsl/.frag, Shadertoy-style) and scene (.js module, e.g. Three.js).
+
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
+
+pub const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"];
+pub const VIDEO: &[&str] = &["mp4", "webm", "mov", "m4v", "mkv"];
+pub const SHADER: &[&str] = &["glsl", "frag"];
+pub const SCENE: &[&str] = &["js", "mjs"];
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaItem {
+    /// File name; also the id used in settings.
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+    pub path: String,
+    pub size: u64,
+    /// Changes whenever the file changes (used to key the thumbnail cache).
+    pub stamp: String,
+    /// Cached thumbnail path, if one has been made.
+    pub thumb: Option<String>,
+    /// Extra info saved with the thumbnail (e.g. video duration, size).
+    pub meta: Option<serde_json::Value>,
+}
+
+pub fn media_dir() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let dir = home.join("Substrate");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn thumb_dir(app: &AppHandle) -> PathBuf {
+    let dir = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir()).join("thumbs");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn kind_of(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_string_lossy().to_lowercase();
+    let e = ext.as_str();
+    if IMAGE.contains(&e) {
+        Some("image")
+    } else if VIDEO.contains(&e) {
+        Some("video")
+    } else if SHADER.contains(&e) {
+        Some("shader")
+    } else if SCENE.contains(&e) {
+        Some("scene")
+    } else {
+        None
+    }
+}
+
+fn stamp(meta: &std::fs::Metadata) -> String {
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{}-{}", meta.len(), mtime)
+}
+
+fn thumb_key(id: &str, stamp: &str) -> String {
+    // File-name-safe key.
+    let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    format!("{safe}-{stamp}")
+}
+
+#[tauri::command]
+pub fn list_media(app: AppHandle) -> Vec<MediaItem> {
+    let dir = media_dir();
+    let thumbs = thumb_dir(&app);
+    let mut items: Vec<MediaItem> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let meta = entry.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let kind = kind_of(&path)?;
+            let id = entry.file_name().to_string_lossy().to_string();
+            let st = stamp(&meta);
+            let key = thumb_key(&id, &st);
+            let thumb_path = thumbs.join(format!("{key}.jpg"));
+            let meta_json = std::fs::read_to_string(thumbs.join(format!("{key}.json")))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok());
+            Some(MediaItem {
+                name: path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| id.clone()),
+                id,
+                kind,
+                path: path.to_string_lossy().to_string(),
+                size: meta.len(),
+                stamp: st,
+                thumb: thumb_path.exists().then(|| thumb_path.to_string_lossy().to_string()),
+                meta: meta_json,
+            })
+        })
+        .collect();
+    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    items
+}
+
+/// Save a thumbnail (JPEG bytes) and its info, made by the frontend.
+#[tauri::command]
+pub fn save_thumb(app: AppHandle, id: String, stamp: String, jpeg: Vec<u8>, meta: serde_json::Value) -> Option<String> {
+    let thumbs = thumb_dir(&app);
+    let key = thumb_key(&id, &stamp);
+    let path = thumbs.join(format!("{key}.jpg"));
+    std::fs::write(&path, jpeg).ok()?;
+    let _ = std::fs::write(thumbs.join(format!("{key}.json")), meta.to_string());
+    Some(path.to_string_lossy().to_string())
+}
+
+/// Open the Windows file picker and copy the chosen files into the media folder.
+/// Returns the ids of the copied files.
+#[tauri::command]
+pub async fn add_media(app: AppHandle) -> Vec<String> {
+    let all: Vec<&str> = IMAGE.iter().chain(VIDEO).chain(SHADER).chain(SCENE).copied().collect();
+    // The picker must appear in front even though the click came from the desktop.
+    crate::foreground::allow();
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Add media to Substrate:.")
+        .add_filter("Images, videos, shaders, scenes", &all)
+        .add_filter("Images", IMAGE)
+        .add_filter("Videos", VIDEO)
+        .add_filter("Shaders", SHADER)
+        .add_filter("Scenes (JS)", SCENE)
+        .blocking_pick_files();
+    let Some(files) = picked else { return Vec::new() };
+    let dir = media_dir();
+    let mut added = Vec::new();
+    for f in files {
+        let Ok(src) = f.into_path() else { continue };
+        let Some(name) = src.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
+        // Don't overwrite: "name (2).ext" if needed.
+        let mut dest = dir.join(&name);
+        let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let mut n = 2;
+        while dest.exists() {
+            if same_file(&src, &dest) {
+                break;
+            }
+            dest = dir.join(format!("{stem} ({n}){ext}"));
+            n += 1;
+        }
+        if !dest.exists() && std::fs::copy(&src, &dest).is_err() {
+            continue;
+        }
+        added.push(dest.file_name().unwrap().to_string_lossy().to_string());
+    }
+    added
+}
+
+/// The `media` protocol: http://media.localhost/<file name> serves files from the
+/// media folder (only that folder, by name). Unlike the built-in asset protocol it
+/// sends CORS headers on every response, including the partial (range) responses
+/// videos use, so the wallpaper can draw video frames into WebGL and thumbnails.
+pub fn serve(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    use tauri::http::Response;
+
+    let respond = |status: u16| {
+        Response::builder()
+            .status(status)
+            .header("Access-Control-Allow-Origin", "*")
+            .body(Vec::new())
+            .unwrap()
+    };
+
+    let raw = request.uri().path().trim_start_matches('/');
+    let name = percent_decode(raw);
+    // A bare file name only: no folders, no "..".
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") {
+        return respond(404);
+    }
+    let path = media_dir().join(&name);
+    let Ok(mut file) = std::fs::File::open(&path) else { return respond(404) };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mime = mime_of(&path);
+
+    let base = |status: u16| {
+        Response::builder()
+            .status(status)
+            .header("Content-Type", mime)
+            .header("Accept-Ranges", "bytes")
+            .header("Access-Control-Allow-Origin", "*")
+            .header("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges")
+            .header("Cache-Control", "no-cache")
+    };
+
+    let range = request
+        .headers()
+        .get("range")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| parse_range(v, len));
+
+    match range {
+        Some((start, end)) => {
+            // Cap each piece so a long video never loads into memory at once.
+            const MAX: u64 = 4 * 1024 * 1024;
+            let end = end.min(start + MAX - 1);
+            let mut buf = Vec::with_capacity((end - start + 1) as usize);
+            if file.seek(SeekFrom::Start(start)).is_err()
+                || (&mut file).take(end - start + 1).read_to_end(&mut buf).is_err()
+            {
+                return respond(500);
+            }
+            base(206)
+                .header("Content-Range", format!("bytes {start}-{end}/{len}"))
+                .header("Content-Length", buf.len().to_string())
+                .body(buf)
+                .unwrap()
+        }
+        None if request.headers().contains_key("range") => Response::builder()
+            .status(416)
+            .header("Content-Range", format!("bytes */{len}"))
+            .header("Access-Control-Allow-Origin", "*")
+            .body(Vec::new())
+            .unwrap(),
+        None => {
+            let mut buf = Vec::with_capacity(len as usize);
+            if file.read_to_end(&mut buf).is_err() {
+                return respond(500);
+            }
+            base(200).header("Content-Length", buf.len().to_string()).body(buf).unwrap()
+        }
+    }
+}
+
+/// "bytes=START-END", "bytes=START-" or "bytes=-SUFFIX" (first range only).
+fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (a, b) = spec.split_once('-')?;
+    if len == 0 {
+        return None;
+    }
+    let (start, end) = if a.is_empty() {
+        let suffix: u64 = b.parse().ok()?;
+        (len.saturating_sub(suffix), len - 1)
+    } else {
+        let start: u64 = a.parse().ok()?;
+        let end = if b.is_empty() { len - 1 } else { b.parse::<u64>().ok()?.min(len - 1) };
+        (start, end)
+    };
+    (start <= end && start < len).then_some((start, end))
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Some(v) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn mime_of(path: &Path) -> &'static str {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "js" | "mjs" => "text/javascript",
+        "glsl" | "frag" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(x), Ok(y)) => x.len() == y.len() && x.modified().ok() == y.modified().ok(),
+        _ => false,
+    }
+}

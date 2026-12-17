@@ -1,0 +1,271 @@
+//! Mouse forwarding: makes the wallpaper interactive while it sits behind the desktop.
+//!
+//! Windows sends mouse input to the desktop's icon layer, not to us. We listen with Raw
+//! Input (passive: it never delays or blocks the mouse for other apps) and, when the cursor
+//! is over bare desktop, re-post the event to the wallpaper's WebView window. When an app
+//! window covers that spot, nothing is forwarded and the app gets the input as normal.
+//!
+//! Cost control: mouse moves are coalesced to ~120 per second, and while every wallpaper is
+//! paused (e.g. gaming) we unregister from Raw Input entirely, so there is zero overhead.
+
+use crate::desktop::{self, Hwnd};
+use crate::AppState;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+use windows_sys::Win32::UI::Input::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+const MOVE_INTERVAL: Duration = Duration::from_millis(8);
+const TIMER_FLUSH: usize = 1;
+const TIMER_CHECK: usize = 2;
+const MK_LBUTTON: usize = 0x01;
+const MK_RBUTTON: usize = 0x02;
+const MK_MBUTTON: usize = 0x10;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+struct Forwarder {
+    app: AppHandle,
+    registered: bool,
+    /// The wallpaper input window the cursor was last over (for leave events).
+    hover: Hwnd,
+    last_move: Instant,
+    pending_move: bool,
+    /// Cached WebView input window per wallpaper window.
+    targets: Vec<(Hwnd, Hwnd)>,
+}
+
+static mut FORWARDER: Option<Forwarder> = None;
+
+#[allow(static_mut_refs)]
+fn fwd() -> &'static mut Forwarder {
+    unsafe { FORWARDER.as_mut().unwrap() }
+}
+
+pub fn spawn(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("substrate-input".into())
+        .spawn(move || unsafe {
+            FORWARDER = Some(Forwarder {
+                app,
+                registered: false,
+                hover: 0,
+                last_move: Instant::now(),
+                pending_move: false,
+                targets: Vec::new(),
+            });
+            let class: Vec<u16> = "SubstrateInput\0".encode_utf16().collect();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: GetModuleHandleW(std::ptr::null()),
+                lpszClassName: class.as_ptr(),
+                ..std::mem::zeroed()
+            };
+            RegisterClassW(&wc);
+            // A hidden, never-shown window just to receive Raw Input and timers.
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                class.as_ptr(),
+                0,
+                0, 0, 0, 0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                wc.hInstance,
+                std::ptr::null(),
+            );
+            SetTimer(hwnd, TIMER_CHECK, 500, None);
+            sync_registration(hwnd);
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&msg);
+            }
+        })
+        .expect("failed to start input thread");
+}
+
+/// Listen only while some wallpaper is running and not in front mode.
+unsafe fn sync_registration(hwnd: HWND) {
+    let f = fwd();
+    let state = f.app.state::<AppState>();
+    let want = !state.all_paused.load(Ordering::SeqCst) && !state.front.load(Ordering::SeqCst);
+    if want == f.registered {
+        return;
+    }
+    let dev = RAWINPUTDEVICE {
+        usUsagePage: 0x01, // generic desktop
+        usUsage: 0x02,     // mouse
+        dwFlags: if want { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
+        hwndTarget: if want { hwnd } else { std::ptr::null_mut() },
+    };
+    if RegisterRawInputDevices(&dev, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) != 0 {
+        f.registered = want;
+    }
+}
+
+fn target_for(wall: Hwnd) -> Hwnd {
+    let f = fwd();
+    if let Some(&(_, t)) = f.targets.iter().find(|(w, t)| *w == wall && desktop::is_window(*t)) {
+        return t;
+    }
+    let t = desktop::input_target(wall);
+    f.targets.retain(|(w, _)| *w != wall && desktop::is_window(*w));
+    if t != 0 {
+        f.targets.push((wall, t));
+    }
+    t
+}
+
+fn button_state() -> usize {
+    let down = |vk: i32| unsafe { (GetKeyState(vk) as u16 & 0x8000) != 0 };
+    let mut s = 0usize;
+    if down(0x01) { s |= MK_LBUTTON; }
+    if down(0x02) { s |= MK_RBUTTON; }
+    if down(0x04) { s |= MK_MBUTTON; }
+    s
+}
+
+fn make_lparam(x: i32, y: i32) -> LPARAM {
+    ((y as u16 as u32) << 16 | (x as u16 as u32)) as LPARAM
+}
+
+/// Find which wallpaper window is under the cursor, if the cursor is over bare desktop.
+fn wall_under(pt: POINT) -> Option<Hwnd> {
+    if !desktop::is_bare_desktop(pt.x, pt.y) {
+        return None;
+    }
+    let state = fwd().app.state::<AppState>();
+    let geo = state.geometry.lock().ok()?;
+    geo.iter()
+        .find(|g| pt.x >= g.rect.left && pt.x < g.rect.right && pt.y >= g.rect.top && pt.y < g.rect.bottom)
+        .map(|g| g.hwnd)
+}
+
+#[derive(serde::Serialize, Clone)]
+struct Wheel {
+    /// Position in the window, physical pixels.
+    x: i32,
+    y: i32,
+    /// Windows wheel units: +120 = one notch away from the user (scroll up).
+    delta: i16,
+}
+
+fn send_wheel(wall: Hwnd, x: i32, y: i32, delta: i16) {
+    use tauri::Emitter;
+    let app = &fwd().app;
+    for (label, w) in app.webview_windows() {
+        if w.hwnd().map(|h| h.0 as Hwnd == wall).unwrap_or(false) {
+            let _ = app.emit_to(label.as_str(), "substrate:wheel", Wheel { x, y, delta });
+            return;
+        }
+    }
+}
+
+unsafe fn leave() {
+    let f = fwd();
+    if f.hover != 0 {
+        PostMessageW(f.hover as HWND, WM_MOUSELEAVE, 0, 0);
+        f.hover = 0;
+    }
+}
+
+/// Forward one event (`msg` = WM_MOUSEMOVE / button / wheel) at the current cursor position.
+unsafe fn forward(msg: u32, wheel: i16) {
+    let mut pt = POINT { x: 0, y: 0 };
+    GetCursorPos(&mut pt);
+    let Some(wall) = wall_under(pt) else {
+        leave();
+        return;
+    };
+    let target = target_for(wall);
+    if target == 0 {
+        return;
+    }
+    let f = fwd();
+    if f.hover != target {
+        leave();
+        f.hover = target;
+    }
+    let keys = button_state();
+    if msg == WM_MOUSEWHEEL {
+        // Chromium drops a posted wheel message unless its own window is the one under
+        // the cursor (never true behind the desktop), so hand the wheel to the page as an
+        // event instead; the page turns it into a normal wheel event at that spot.
+        let (x, y) = desktop::screen_to_client(target, pt.x, pt.y);
+        send_wheel(wall, x, y, wheel);
+    } else {
+        let (x, y) = desktop::screen_to_client(target, pt.x, pt.y);
+        PostMessageW(target as HWND, msg, keys as WPARAM, make_lparam(x, y));
+    }
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_INPUT => {
+            let mut raw: RAWINPUT = std::mem::zeroed();
+            let mut size = std::mem::size_of::<RAWINPUT>() as u32;
+            let got = GetRawInputData(
+                lparam as HRAWINPUT,
+                RID_INPUT,
+                &mut raw as *mut _ as *mut _,
+                &mut size,
+                std::mem::size_of::<RAWINPUTHEADER>() as u32,
+            );
+            if got != u32::MAX && raw.header.dwType == RIM_TYPEMOUSE {
+                let m = raw.data.mouse;
+                let flags = m.Anonymous.Anonymous.usButtonFlags as u32;
+                let wheel = m.Anonymous.Anonymous.usButtonData as i16;
+                let pairs = [
+                    (RI_MOUSE_LEFT_BUTTON_DOWN, WM_LBUTTONDOWN),
+                    (RI_MOUSE_LEFT_BUTTON_UP, WM_LBUTTONUP),
+                    (RI_MOUSE_RIGHT_BUTTON_DOWN, WM_RBUTTONDOWN),
+                    (RI_MOUSE_RIGHT_BUTTON_UP, WM_RBUTTONUP),
+                    (RI_MOUSE_MIDDLE_BUTTON_DOWN, WM_MBUTTONDOWN),
+                    (RI_MOUSE_MIDDLE_BUTTON_UP, WM_MBUTTONUP),
+                ];
+                let mut any_button = false;
+                for (bit, wm) in pairs {
+                    if flags & bit != 0 {
+                        forward(WM_MOUSEMOVE, 0); // make sure the page knows where we are
+                        forward(wm, 0);
+                        any_button = true;
+                    }
+                }
+                if flags & RI_MOUSE_WHEEL != 0 {
+                    forward(WM_MOUSEWHEEL, wheel);
+                    any_button = true;
+                }
+                if !any_button {
+                    let f = fwd();
+                    if f.last_move.elapsed() >= MOVE_INTERVAL {
+                        f.last_move = Instant::now();
+                        f.pending_move = false;
+                        forward(WM_MOUSEMOVE, 0);
+                    } else if !f.pending_move {
+                        f.pending_move = true;
+                        SetTimer(hwnd, TIMER_FLUSH, MOVE_INTERVAL.as_millis() as u32, None);
+                    }
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_TIMER => {
+            if wparam == TIMER_FLUSH {
+                KillTimer(hwnd, TIMER_FLUSH);
+                let f = fwd();
+                if f.pending_move {
+                    f.pending_move = false;
+                    f.last_move = Instant::now();
+                    forward(WM_MOUSEMOVE, 0);
+                }
+            } else if wparam == TIMER_CHECK {
+                sync_registration(hwnd);
+            }
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}

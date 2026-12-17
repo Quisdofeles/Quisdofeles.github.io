@@ -12,8 +12,8 @@ use std::ptr::null;
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, TRUE};
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows_sys::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MapWindowPoints, MonitorFromWindow, HDC, HMONITOR,
-    MONITORINFO, MONITOR_DEFAULTTONULL,
+    EnumDisplayMonitors, GetMonitorInfoW, MapWindowPoints, MonitorFromWindow, ScreenToClient, HDC,
+    HMONITOR, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONULL,
 };
 use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -165,21 +165,115 @@ pub fn ensure_below_icons(hwnd: Hwnd, host: &Host) {
     }
 }
 
-/// All monitors, as rectangles in virtual-screen physical pixels, in a stable order.
-pub fn monitors() -> Vec<RECT> {
+/// A monitor: its rectangle in virtual-screen physical pixels and a stable name
+/// (like `\\.\DISPLAY1`) used as the key for per-monitor settings.
+#[derive(Clone)]
+pub struct Monitor {
+    pub rect: RECT,
+    pub key: String,
+    /// The part not covered by the taskbar (equals `rect` when the taskbar auto-hides).
+    pub work: RECT,
+}
+
+/// All monitors, left to right.
+pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
-        let list = &mut *(lp as *mut Vec<RECT>);
-        let mut info: MONITORINFO = std::mem::zeroed();
-        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(m, &mut info) != 0 {
-            list.push(info.rcMonitor);
+        let list = &mut *(lp as *mut Vec<Monitor>);
+        let mut info: MONITORINFOEXW = std::mem::zeroed();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(m, &mut info as *mut _ as *mut MONITORINFO) != 0 {
+            let n = info.szDevice.iter().position(|&c| c == 0).unwrap_or(info.szDevice.len());
+            list.push(Monitor {
+                rect: info.monitorInfo.rcMonitor,
+                work: info.monitorInfo.rcWork,
+                key: String::from_utf16_lossy(&info.szDevice[..n]),
+            });
         }
         TRUE
     }
-    let mut list: Vec<RECT> = Vec::new();
+    let mut list: Vec<Monitor> = Vec::new();
     unsafe { EnumDisplayMonitors(std::ptr::null_mut(), null(), Some(each), &mut list as *mut _ as LPARAM) };
-    list.sort_by_key(|r| (r.left, r.top));
+    list.sort_by_key(|m| (m.rect.left, m.rect.top));
     list
+}
+
+/// Smallest rectangle containing every monitor (used by span mode).
+pub fn bounds(mons: &[Monitor]) -> RECT {
+    let mut r = RECT { left: i32::MAX, top: i32::MAX, right: i32::MIN, bottom: i32::MIN };
+    for m in mons {
+        r.left = r.left.min(m.rect.left);
+        r.top = r.top.min(m.rect.top);
+        r.right = r.right.max(m.rect.right);
+        r.bottom = r.bottom.max(m.rect.bottom);
+    }
+    r
+}
+
+/// Detach from the desktop and float above everything on `rect` ("front mode").
+pub fn bring_to_front(hwnd: Hwnd, rect: RECT) {
+    unsafe {
+        let w = h(hwnd);
+        SetParent(w, std::ptr::null_mut());
+        let style = GetWindowLongPtrW(w, GWL_STYLE) as u32;
+        SetWindowLongPtrW(w, GWL_STYLE, ((style & !WS_CHILD) | WS_POPUP) as isize);
+        let ex = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32;
+        // Activatable while in front so clicks behave like a normal window.
+        SetWindowLongPtrW(w, GWL_EXSTYLE, (ex & !WS_EX_NOACTIVATE) as isize);
+        SetWindowPos(
+            w,
+            HWND_TOPMOST,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+        );
+        SetForegroundWindow(w);
+    }
+}
+
+/// Drop the topmost flag before re-attaching (attach() then makes it a child again).
+pub fn leave_front(hwnd: Hwnd) {
+    unsafe {
+        SetWindowPos(h(hwnd), HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// The WebView2 child window that receives mouse input for a wallpaper window.
+pub fn input_target(hwnd: Hwnd) -> Hwnd {
+    unsafe extern "system" fn each(child: HWND, lp: LPARAM) -> BOOL {
+        let found = &mut *(lp as *mut Hwnd);
+        if class_name(child) == "Chrome_RenderWidgetHostHWND" {
+            *found = child as Hwnd;
+            return 0; // stop
+        }
+        TRUE
+    }
+    let mut found: Hwnd = 0;
+    unsafe { EnumChildWindows(h(hwnd), Some(each), &mut found as *mut _ as LPARAM) };
+    found
+}
+
+/// True if the point is over bare desktop (no app window in the way).
+pub fn is_bare_desktop(x: i32, y: i32) -> bool {
+    unsafe {
+        let hit = WindowFromPoint(POINT { x, y });
+        if hit.is_null() {
+            return false;
+        }
+        let root = GetAncestor(hit, GA_ROOT);
+        matches!(class_name(root).as_str(), "Progman" | "WorkerW")
+            && matches!(
+                class_name(hit).as_str(),
+                "SysListView32" | "SHELLDLL_DefView" | "Progman" | "WorkerW"
+            )
+    }
+}
+
+pub fn screen_to_client(hwnd: Hwnd, x: i32, y: i32) -> (i32, i32) {
+    let mut p = POINT { x, y };
+    unsafe { ScreenToClient(h(hwnd), &mut p) };
+    (p.x, p.y)
 }
 
 fn monitor_rect_of(hwnd: HWND) -> Option<RECT> {

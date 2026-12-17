@@ -1,0 +1,226 @@
+// The media switcher: a 3D coverflow carousel in dark glass, floating over the viewport.
+// The media keeps playing full size underneath; the backdrop blur exists only while open.
+//
+// Scroll or click a side card to spin. Click the centre card to apply. Click empty space to close.
+import { api, fileUrl, mediaUrl, type FitMode, type MediaItem } from "../bridge";
+import { makeThumb, subtitle } from "../media/library";
+import { FIT_MODES } from "../render/fit";
+import type { Rect } from "./layout";
+
+export interface SwitcherHost {
+  /** Area to cover (CSS px, relative to the overlay root). */
+  area: Rect;
+  currentId: string | null | undefined;
+  fitFor(id: string): FitMode;
+  apply(item: MediaItem): void;
+  setFit(item: MediaItem, fit: FitMode): void;
+  onClose(): void;
+}
+
+const ADD = "__add__";
+
+export class Switcher {
+  private el = document.createElement("div");
+  private rail = document.createElement("div");
+  private caption = document.createElement("div");
+  private fits = document.createElement("div");
+  private cards: HTMLElement[] = [];
+  private items: MediaItem[] = [];
+  private index = 0;
+  private lastWheel = 0;
+  private preview: HTMLVideoElement | null = null;
+  private closed = false;
+
+  constructor(private root: HTMLElement, private host: SwitcherHost) {}
+
+  async open() {
+    const { el } = this;
+    el.className = "switcher";
+    Object.assign(el.style, {
+      left: `${this.host.area.x}px`,
+      top: `${this.host.area.y}px`,
+      width: `${this.host.area.width}px`,
+      height: `${this.host.area.height}px`,
+      right: "auto",
+      bottom: "auto",
+    });
+    el.innerHTML = `<div class="backdrop"></div>`;
+    this.rail.className = "rail";
+    this.caption.className = "caption";
+    this.fits.className = "fits";
+    el.append(this.rail, this.caption, this.fits);
+    this.root.append(el);
+
+    el.querySelector(".backdrop")!.addEventListener("click", () => this.close());
+    el.addEventListener("wheel", (e) => this.onWheel(e), { passive: true });
+
+    await this.load(this.host.currentId ?? null);
+  }
+
+  private async load(selectId: string | null) {
+    this.items = await api.listMedia();
+    const i = this.items.findIndex((m) => m.id === selectId);
+    this.index = i >= 0 ? i : 0;
+    this.build();
+    void this.fillThumbs();
+  }
+
+  private sizes() {
+    const w = Math.min(this.host.area.width * 0.34, 720);
+    return { w, h: w * 0.5625, spacing: w * 0.36 };
+  }
+
+  private build() {
+    this.rail.innerHTML = "";
+    this.cards = [];
+    const { w, h } = this.sizes();
+    const all: (MediaItem | typeof ADD)[] = [...this.items, ADD];
+    all.forEach((item, i) => {
+      const card = document.createElement("div");
+      card.className = "card" + (item === ADD ? " add" : "");
+      Object.assign(card.style, { width: `${w}px`, height: `${h}px`, marginLeft: `${-w / 2}px`, marginTop: `${-h / 2 - 30}px` });
+      if (item === ADD) {
+        card.innerHTML = `<div class="placeholder"><div><span>+</span>add media</div></div>`;
+      } else {
+        this.fillCard(card, item);
+      }
+      card.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (i !== this.index) {
+          this.index = i;
+          this.layout();
+        } else if (item === ADD) {
+          void this.add();
+        } else {
+          this.host.apply(item);
+          this.close();
+        }
+      });
+      this.rail.append(card);
+      this.cards.push(card);
+    });
+    this.caption.style.top = `calc(50% + ${h / 2 - 10}px)`;
+    this.fits.style.top = `calc(50% + ${h / 2 + 56}px)`;
+    this.layout();
+  }
+
+  private fillCard(card: HTMLElement, item: MediaItem) {
+    if (item.thumb) {
+      card.innerHTML = `<img src="${fileUrl(item.thumb)}" alt="">`;
+    } else {
+      card.innerHTML = `<div class="placeholder">${item.kind}</div>`;
+    }
+  }
+
+  private async fillThumbs() {
+    for (const [i, item] of this.items.entries()) {
+      if (this.closed) return;
+      if (item.thumb || item.kind === "scene") continue;
+      const thumb = await makeThumb(item);
+      if (thumb) {
+        item.thumb = thumb;
+        if (i !== this.index || item.kind !== "video") this.fillCard(this.cards[i], item);
+        if (i === this.index) this.updateCaption();
+      }
+    }
+  }
+
+  /** Position every card: centre big and flat, sides tilted away and shrinking. */
+  private layout() {
+    const { spacing, w } = this.sizes();
+    this.cards.forEach((card, i) => {
+      const o = i - this.index;
+      const a = Math.abs(o);
+      const s = Math.sign(o);
+      const x = o === 0 ? 0 : s * (w * 0.6 + (a - 1) * spacing);
+      const scale = o === 0 ? 1 : Math.max(0.5, 0.82 - (a - 1) * 0.08);
+      card.style.transform = `translateX(${x}px) translateZ(${-a * 120}px) rotateY(${-s * 52}deg) scale(${scale})`;
+      card.style.zIndex = String(100 - a);
+      card.style.opacity = a > 5 ? "0" : "1";
+      // Dim (not fade) side cards, so cards behind never show through.
+      card.style.filter = a === 0 ? "" : `brightness(${Math.max(0.35, 0.8 - (a - 1) * 0.15)})`;
+      card.style.pointerEvents = a > 5 ? "none" : "auto";
+      card.classList.toggle("center", o === 0);
+    });
+    this.updatePreview();
+    this.updateCaption();
+  }
+
+  /** Centre video card plays a silent looping preview; others show stills. */
+  private updatePreview() {
+    if (this.preview) {
+      const prevCard = this.preview.parentElement;
+      this.preview.pause();
+      this.preview.remove();
+      this.preview = null;
+      const idx = this.cards.indexOf(prevCard as HTMLElement);
+      if (idx >= 0 && this.items[idx]) this.fillCard(this.cards[idx], this.items[idx]);
+    }
+    const item = this.items[this.index];
+    if (item?.kind === "video") {
+      const v = document.createElement("video");
+      v.muted = true;
+      v.loop = true;
+      v.autoplay = true;
+      v.playsInline = true;
+      v.src = mediaUrl(item);
+      if (item.thumb) v.poster = fileUrl(item.thumb);
+      this.cards[this.index].innerHTML = "";
+      this.cards[this.index].append(v);
+      this.preview = v;
+    }
+  }
+
+  private updateCaption() {
+    const item = this.items[this.index];
+    if (!item) {
+      this.caption.innerHTML = `<div class="name">Add media</div><div class="sub">images · videos · shaders · scenes</div>`;
+      this.fits.style.display = "none";
+      return;
+    }
+    this.caption.innerHTML = `<div class="name"></div><div class="sub"></div>`;
+    this.caption.querySelector(".name")!.textContent = item.name;
+    this.caption.querySelector(".sub")!.textContent = subtitle(item);
+    // Fit choice for this media (saved per media).
+    this.fits.style.display = "flex";
+    this.fits.innerHTML = "";
+    const current = this.host.fitFor(item.id);
+    for (const f of FIT_MODES) {
+      const b = document.createElement("button");
+      b.textContent = f.name;
+      b.classList.toggle("on", f.id === current);
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.host.setFit(item, f.id);
+        this.updateCaption();
+      });
+      this.fits.append(b);
+    }
+  }
+
+  private onWheel(e: WheelEvent) {
+    const now = performance.now();
+    if (now - this.lastWheel < 120) return;
+    this.lastWheel = now;
+    const dir = (e.deltaY || e.deltaX) > 0 ? 1 : -1;
+    const next = Math.min(this.cards.length - 1, Math.max(0, this.index + dir));
+    if (next !== this.index) {
+      this.index = next;
+      this.layout();
+    }
+  }
+
+  private async add() {
+    const added = await api.addMedia();
+    if (this.closed) return;
+    await this.load(added[0] ?? this.items[this.index]?.id ?? null);
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.preview?.pause();
+    this.el.remove(); // removes the backdrop blur too: zero cost when closed
+    this.host.onClose();
+  }
+}

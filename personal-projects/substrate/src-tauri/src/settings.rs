@@ -25,6 +25,12 @@ pub struct Settings {
     pub fullscreen_pause: FullscreenPause,
     /// Set once the first-run defaults (start with Windows) have been applied.
     pub first_run_done: bool,
+    /// One wallpaper spanning all monitors instead of one per monitor.
+    pub span: bool,
+    /// Wallpaper choices, owned by the frontend. Shape:
+    /// `{ "monitors": { "<key>": {media, effect, transition, widgets} }, "fit": { "<media>": "fill" } }`
+    /// where `<key>` is a monitor name like `\\.\DISPLAY1`, or `span` for span mode.
+    pub ui: serde_json::Value,
 }
 
 impl Default for Settings {
@@ -33,6 +39,8 @@ impl Default for Settings {
             paused: false,
             fullscreen_pause: FullscreenPause::AllMonitors,
             first_run_done: false,
+            span: false,
+            ui: serde_json::json!({ "monitors": {}, "fit": {} }),
         }
     }
 }
