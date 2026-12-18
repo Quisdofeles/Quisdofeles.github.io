@@ -50,8 +50,8 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   button often never reached raw input, so they chose the side buttons in v0.6.
 - Control card (`src/ui/pill.ts`), bottom centre. Two labelled rows, labels a step dimmer than
   the commands: `// configure  ./effects ./modules` and `// display  [fill] fit stretch`
-  (fit of the current media; row hidden with no media). Hidden while in module edit mode (the
-  library takes the bottom). No transition button (parked).
+  (fit of the current media; row hidden with no media). Hidden while the effects library, the mixer or module edit mode is open (the
+  library takes the bottom; panels must never overlap). No transition button (parked).
 - A side-button press reaches the page as a `substrate:summon` event from Rust (never posted:
   Chromium would navigate back/forward; the page also preventDefaults buttons 3/4), plus the
   DOM mousedown when the page gets it directly; `main.ts → summon` takes one press once.
@@ -149,3 +149,4 @@ Transitions UI (the crossfade still runs on media switches), modules beyond the 
   screenshot and drive the wallpaper pages over the DevTools protocol.
 - Release: `scripts/release.ps1 <version>` (see README). The user wants releases after major
   changes without being asked.
+- No desktop shortcut (user asked): `src-tauri/windows/hooks.nsh` deletes it after every install.
