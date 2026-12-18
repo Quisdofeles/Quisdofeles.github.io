@@ -114,8 +114,8 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .module.mod-card { padding: 1.38em 1.54em; display: flex; flex-direction: column; overflow: hidden; }
 .module .row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.92em; }
 
-.mod-wordmark { display: flex; align-items: center; padding-left: 0.92em; }
-.mod-wordmark .display { font-size: 1.69em; letter-spacing: 0.02em; line-height: 1; }
+.mod-wordmark.mod-card { justify-content: center; gap: 0.62em; }
+.mod-wordmark .display { font-size: 2em; letter-spacing: 0.02em; line-height: 1; }
 
 .mod-date .display.big { font-size: 5.08em; margin-top: auto; }
 .mod-date .display.month { font-size: 1.31em; margin-top: 0.83em; line-height: 1; }
@@ -164,11 +164,9 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 }
 .module .resize:hover, .module.resizing .resize { border-color: #fff; }
 .area.editing .module .resize { display: block; }
-.mod-wordmark .resize { right: -4px; bottom: -4px; }
 .area.mixing .modules { visibility: hidden; } /* the mixer needs the screen edges */
 .module .remove:hover { background: #fff; color: #000; }
 /* The wordmark has no card: show its footprint while arranging. */
-.area.editing .mod-wordmark { outline: 1px dashed rgba(255, 255, 255, 0.22); outline-offset: 0; border-radius: 10px; }
 
 /* ---------- Library panels (rise from the pill) ---------- */
 .catcher { position: absolute; inset: 0; z-index: 30; } /* invisible: click outside to close */

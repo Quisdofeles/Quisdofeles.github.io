@@ -30,8 +30,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   - radius 22px on cards, 19px on the control pill.
   - Blur must only exist while visible (hidden things use `visibility:hidden` or are removed).
 - **Light ring** around the screen edge: a tray setting, OFF by default (`ui.ring`).
-- The design reference is the screenshot the user designed in chat: wordmark top left (no
-  card), date tile + clock + weather top right, system monitor bottom left.
+- The design reference is the screenshot the user designed in chat: wordmark top left (now on a glass card, user asked in v0.5), date tile + clock + weather top right, system monitor bottom left.
 
 ## Interaction rules
 
@@ -82,7 +81,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   Content scales with the box: module CSS is in em; `host.ts → place` sets font-size to
   13px × min(w/def.w, h/def.h). Module cards are `.mod-card.glass` (not `.card`: that's the switcher's).
 - Adding a module = one file in `list/` default-exporting a `ModuleDef`.
-- Starters: wordmark 9×2, date_tile 7×7, clock 13×7, weather 20×5, system_monitor 17×11.
+- Starters: wordmark 12×4 (glass card + `// v<version>`), date_tile 7×7, clock 13×7, weather 20×5, system_monitor 17×11.
 - Metrics and weather are only fetched while a module needs them and the wallpaper runs.
 - Weather (`src-tauri/src/weather.rs`): Windows location → else IP location (BigDataCloud
   keyless client endpoint, also gives the city name) → Open-Meteo, °F, every 15 min.
