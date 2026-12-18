@@ -6,7 +6,8 @@
 //! window covers that spot, nothing is forwarded and the app gets the input as normal.
 //!
 //! Cost control: mouse moves are coalesced to ~120 per second, and while every wallpaper is
-//! paused (e.g. gaming) we unregister from Raw Input entirely, so there is zero overhead.
+//! paused (e.g. a fullscreen game) moves aren't forwarded at all: only button presses are, so
+//! a middle-click on another monitor's desktop still works while you play.
 
 use crate::desktop::{self, Hwnd};
 use crate::AppState;
@@ -89,11 +90,11 @@ pub fn spawn(app: AppHandle) {
         .expect("failed to start input thread");
 }
 
-/// Listen only while some wallpaper is running and not in front mode.
+/// Listen unless every wallpaper is in front mode (then they get real input).
 unsafe fn sync_registration(hwnd: HWND) {
     let f = fwd();
     let state = f.app.state::<AppState>();
-    let want = !state.all_paused.load(Ordering::SeqCst) && !state.front.load(Ordering::SeqCst);
+    let want = !state.front.load(Ordering::SeqCst);
     if want == f.registered {
         return;
     }
@@ -264,11 +265,15 @@ struct Wheel {
 }
 
 fn send_wheel(wall: Hwnd, x: i32, y: i32, delta: i16) {
+    send_event(wall, "substrate:wheel", Wheel { x, y, delta });
+}
+
+fn send_event(wall: Hwnd, name: &str, payload: Wheel) {
     use tauri::Emitter;
     let app = &fwd().app;
     for (label, w) in app.webview_windows() {
         if w.hwnd().map(|h| h.0 as Hwnd == wall).unwrap_or(false) {
-            let _ = app.emit_to(label.as_str(), "substrate:wheel", Wheel { x, y, delta });
+            let _ = app.emit_to(label.as_str(), name, payload);
             return;
         }
     }
@@ -300,6 +305,15 @@ unsafe fn forward(msg: u32, wheel: i16) {
         f.hover = target;
     }
     let keys = button_state();
+    if msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP {
+        // Middle-click opens the control card. A posted message is sometimes dropped by
+        // Chromium while its window isn't active, so the press goes to the page as an event.
+        if msg == WM_MBUTTONDOWN {
+            let (x, y) = desktop::screen_to_client(target, pt.x, pt.y);
+            send_event(wall, "substrate:middle", Wheel { x, y, delta: 0 });
+        }
+        return;
+    }
     if msg == WM_MOUSEWHEEL {
         // Chromium drops a posted wheel message unless its own window is the one under
         // the cursor (never true behind the desktop), so hand the wheel to the page as an
@@ -355,7 +369,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     forward(WM_MOUSEWHEEL, wheel);
                     any_button = true;
                 }
-                if !any_button && DRAG.load(Ordering::SeqCst) == 0 {
+                let all_paused = fwd().app.state::<AppState>().all_paused.load(Ordering::SeqCst);
+                if !any_button && DRAG.load(Ordering::SeqCst) == 0 && !all_paused {
                     let f = fwd();
                     if f.last_move.elapsed() >= MOVE_INTERVAL {
                         f.last_move = Instant::now();

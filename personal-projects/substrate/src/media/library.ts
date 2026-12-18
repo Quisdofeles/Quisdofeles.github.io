@@ -4,7 +4,7 @@ import { api, mediaUrl, type MediaItem } from "../bridge";
 import { FullscreenPass } from "../render/gl";
 import { wrapShader } from "../render/sources/shader";
 
-const THUMB_W = 480;
+const THUMB_W = 1280;
 
 /** One line of terminal text under the centre card: "// video | 0:32 | 1920x1080". */
 export function subtitle(item: MediaItem): string {
@@ -31,7 +31,7 @@ async function toJpeg(draw: (ctx: CanvasRenderingContext2D, w: number, h: number
   canvas.width = THUMB_W;
   canvas.height = Math.max(1, Math.round(h * scale));
   draw(canvas.getContext("2d")!, canvas.width, canvas.height);
-  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.82));
+  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.88));
   return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
 }
 

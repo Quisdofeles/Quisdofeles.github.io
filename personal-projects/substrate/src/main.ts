@@ -182,6 +182,8 @@ class Wall {
       const target = document.elementFromPoint(cx, cy) ?? document.body;
       target.dispatchEvent(new WheelEvent("wheel", { deltaY: -delta, deltaMode: 0, clientX: cx, clientY: cy, bubbles: true }));
     });
+    // Middle-click behind the icons arrives as an event (Rust), in window device px.
+    await events.onMiddle(({ x, y }) => this.middle(x / dpr, y / dpr));
     await events.onMetrics((m) => {
       this.metrics = m;
       for (const a of this.areas) a.modules.metrics(m);
@@ -213,6 +215,7 @@ class Wall {
     }
     this.syncNeeds();
     this.applyRing();
+    for (const a of this.areas) a.pill.render();
     if (this.panel?.kind === "effects") (this.panel as OpenPanel & { lib?: EffectsLibrary }).lib?.render();
   }
 
@@ -288,17 +291,57 @@ class Wall {
 
     const hint = document.createElement("div");
     hint.className = "hint";
-    hint.append(term("// no_media_loaded", "", "div"), term("middle-click anywhere, or ./media", "", "div"));
+    hint.append(term("// no_media_loaded", "", "div"), term("middle-click anywhere > ./media", "", "div"));
 
     const area = { key, rect, el, modules, hint, chip: null } as unknown as Area;
-    area.pill = new Pill(el, rect, (kind) => this.onPill(area, kind));
+    area.pill = new Pill(el, {
+      pick: (kind) => this.onPill(area, kind),
+      fit: () => {
+        const id = this.view().media;
+        return id ? this.fitFor(id) : null;
+      },
+      setFit: (fit) => this.setFit(fit),
+    });
     el.append(hint);
 
-    // Middle-click anywhere on this monitor (not on UI) opens the media switcher here.
+    // When the page itself gets the middle button (window in front, or Windows handed it the
+    // click directly), same thing as the forwarded event.
     el.addEventListener("mousedown", (e) => {
-      if (e.button === 1 && !this.panel && !this.mixer) this.openSwitcher(area);
+      if (e.button === 1) this.middle(e.clientX, e.clientY);
     });
     this.areas.push(area);
+  }
+
+  private lastMiddle = 0;
+  /** Middle-click (CSS px, window coordinates): show or hide the control card on that monitor. */
+  private middle(x: number, y: number) {
+    // The same press can arrive both ways (DOM and forwarded): take it once.
+    const now = performance.now();
+    if (now - this.lastMiddle < 250) return;
+    this.lastMiddle = now;
+    if (this.mixer) return;
+    const r = (a: Area) => a.rect;
+    const area = this.areas.find((a) => x >= r(a).x && x < r(a).x + r(a).width && y >= r(a).y && y < r(a).y + r(a).height) ?? this.areas[0];
+    if (!area) return;
+    const wasShown = area.pill.shown;
+    for (const a of this.areas) if (a !== area) a.pill.hide();
+    if (wasShown) {
+      this.panel?.close();
+      area.pill.hide();
+    } else {
+      if (this.panel && this.panel.area !== area) this.panel.close();
+      area.pill.show();
+    }
+  }
+
+  /** Fit for the current media (saved per media). */
+  private setFit(fit: FitMode) {
+    const id = this.view().media;
+    if (!id) return;
+    this.config.fit[id] = fit;
+    void api.saveFit(id, fit);
+    this.viewport.setFit(fit);
+    this.syncSpan();
   }
 
   private setFront(front: boolean) {
@@ -338,21 +381,23 @@ class Wall {
     const sw = new Switcher(area.el, {
       area: { x: 0, y: 0, width: area.rect.width, height: area.rect.height },
       currentId: this.view().media,
-      fitFor: (id) => this.fitFor(id),
       apply: (item) => {
         this.view().media = item.id;
         this.saveView();
         if (!this.media.some((m) => m.id === item.id)) this.media.push(item);
         void this.showCurrent();
         this.syncSpan();
+        for (const a of this.areas) a.pill.render();
       },
-      setFit: (item, fit) => {
-        this.config.fit[item.id] = fit;
-        void api.saveFit(item.id, fit);
-        if (this.view().media === item.id) {
-          this.viewport.setFit(fit);
+      deleted: (id) => {
+        this.media = this.media.filter((m) => m.id !== id);
+        if (this.view().media === id) {
+          this.view().media = null;
+          this.saveView();
+          void this.showCurrent();
           this.syncSpan();
         }
+        for (const a of this.areas) a.pill.render();
       },
       onClose: () => this.panel === panel && this.setPanel(null),
     });

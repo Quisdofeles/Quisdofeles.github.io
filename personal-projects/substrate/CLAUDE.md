@@ -38,12 +38,20 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - **Click-only everywhere, except the effect mixer.** The mixer is the only place typing is
   allowed: opening it brings that monitor's wallpaper window in front of all apps
   (`api.setFront(true)` → `Command::SetFront`), closing sends it back behind the icons.
-- Control pill: bottom centre of each monitor, hidden until the mouse comes within ~110px of
-  the bottom edge. Order: `./media ./effects ./modules`. No transition button (parked).
-- Media switcher (coverflow): behaviour unchanged since v0.3; only restyled. Middle-click
-  also opens it.
-- Module edit mode: faint dot grid (24px), drag modules (snap, no overlap), `x` removes,
-  `> done` exits. Drag works behind the icons because Rust installs a low-level mouse hook
+- Control card (`src/ui/pill.ts`): bottom centre of the monitor, shown ONLY by middle-click
+  (no hover reveal; the user removed it). Middle-click again or click elsewhere hides it.
+  Two labelled rows: `// open  ./media ./effects ./modules` and `// fit  [fill] fit stretch`
+  (fit of the current media; row hidden with no media). No transition button (parked).
+- Middle-click reaches the page as a `substrate:middle` event from Rust (a posted
+  WM_MBUTTON message gets dropped by Chromium while the window isn't active), plus the DOM
+  mousedown when the page gets it directly; `main.ts → middle` takes one press once.
+  Raw input stays registered while paused, so it works with a fullscreen app on the other monitor.
+- Media switcher (coverflow): behaviour unchanged since v0.3; only restyled. Under the centre
+  card: `./delete` → `> confirm_delete` / `./keep` (file goes to the Recycle Bin,
+  `media.rs → delete_media`). Thumbnails are 1280px wide (cache key suffix `-hd`).
+- Module edit mode: faint dot grid (24px), drag modules (snap, no overlap), drag the corner
+  bracket to resize, `x` removes, `> done` exits. A drag ends only on mouseup (the hooked
+  button never shows in `buttons`/key state, so don't poll it). Drag works behind the icons because Rust installs a low-level mouse hook
   only while editing (`src-tauri/src/input.rs`), handing the left button to the page instead
   of Explorer (no selection rectangle).
 
@@ -69,7 +77,10 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 
 ## Modules (`src/modules/`)
 
-- No customisation: add, remove, move. Fixed size in grid units (24px, 16px gutters).
+- Add, remove, move, resize (free aspect, 0.5×–2× of the default size per side, in grid units:
+  24px, 16px gutters). Saved as `w`/`h` on the placed module only when not the default.
+  Content scales with the box: module CSS is in em; `host.ts → place` sets font-size to
+  13px × min(w/def.w, h/def.h). Module cards are `.mod-card.glass` (not `.card`: that's the switcher's).
 - Adding a module = one file in `list/` default-exporting a `ModuleDef`.
 - Starters: wordmark 9×2, date_tile 7×7, clock 13×7, weather 20×5, system_monitor 17×11.
 - Metrics and weather are only fetched while a module needs them and the wallpaper runs.

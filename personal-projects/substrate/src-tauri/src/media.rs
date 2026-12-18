@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::{Emitter, AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 pub const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"];
@@ -72,7 +72,39 @@ fn stamp(meta: &std::fs::Metadata) -> String {
 fn thumb_key(id: &str, stamp: &str) -> String {
     // File-name-safe key.
     let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    format!("{safe}-{stamp}")
+    // "-hd": thumbnails are sized for the full carousel card (older 480px ones are remade).
+    format!("{safe}-{stamp}-hd")
+}
+
+/// Move one media file to the Recycle Bin (so a mistaken delete can be undone).
+#[tauri::command]
+pub fn delete_media(app: AppHandle, id: String) -> bool {
+    use windows_sys::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
+    // Only a plain file name inside the media folder.
+    if id.is_empty() || id.contains(['/', '\\', ':']) || id == "." || id == ".." {
+        return false;
+    }
+    let path = media_dir().join(&id);
+    if !path.is_file() {
+        return false;
+    }
+    let mut from: Vec<u16> = path.as_os_str().to_string_lossy().encode_utf16().collect();
+    from.extend([0, 0]); // double-null-terminated list
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: std::ptr::null_mut(),
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        pTo: std::ptr::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16,
+        fAnyOperationsAborted: 0,
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: std::ptr::null(),
+    };
+    let ok = unsafe { SHFileOperationW(&mut op) } == 0 && !path.exists();
+    if ok {
+        let _ = app.emit("substrate:config", ());
+    }
+    ok
 }
 
 #[tauri::command]

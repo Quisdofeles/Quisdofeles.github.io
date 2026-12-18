@@ -341,6 +341,7 @@ pub fn run() {
             media::list_media,
             media::save_thumb,
             media::add_media,
+            media::delete_media,
         ])
         .setup(|app| {
             build_tray(app)?;

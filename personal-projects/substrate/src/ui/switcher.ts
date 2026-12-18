@@ -2,9 +2,10 @@
 // The media keeps playing full size underneath; the backdrop blur exists only while open.
 //
 // Scroll or click a side card to spin. Click the centre card to apply. Click empty space to close.
-import { api, fileUrl, mediaUrl, type FitMode, type MediaItem } from "../bridge";
+// Under the centre card: ./delete (asks once: > confirm_delete) removes the file to the Recycle Bin.
+// Fit lives on the control card (middle-click), not here.
+import { api, fileUrl, mediaUrl, type MediaItem } from "../bridge";
 import { makeThumb, subtitle } from "../media/library";
-import { FIT_MODES } from "../render/fit";
 import type { Rect } from "../modules/layout";
 import { setTerm, termHtml } from "./term";
 
@@ -12,9 +13,9 @@ export interface SwitcherHost {
   /** Area to cover (CSS px, relative to the overlay root). */
   area: Rect;
   currentId: string | null | undefined;
-  fitFor(id: string): FitMode;
   apply(item: MediaItem): void;
-  setFit(item: MediaItem, fit: FitMode): void;
+  /** A media file was deleted (to the Recycle Bin). */
+  deleted(id: string): void;
   onClose(): void;
 }
 
@@ -24,7 +25,8 @@ export class Switcher {
   private el = document.createElement("div");
   private rail = document.createElement("div");
   private caption = document.createElement("div");
-  private fits = document.createElement("div");
+  private actions = document.createElement("div");
+  private confirming = false;
   private cards: HTMLElement[] = [];
   private items: MediaItem[] = [];
   private index = 0;
@@ -48,8 +50,8 @@ export class Switcher {
     el.innerHTML = `<div class="backdrop"></div>`;
     this.rail.className = "rail";
     this.caption.className = "caption";
-    this.fits.className = "fits glass pill";
-    el.append(this.rail, this.caption, this.fits);
+    this.actions.className = "actions";
+    el.append(this.rail, this.caption, this.actions);
     this.root.append(el);
 
     el.querySelector(".backdrop")!.addEventListener("click", () => this.close());
@@ -101,7 +103,7 @@ export class Switcher {
       this.cards.push(card);
     });
     this.caption.style.top = `calc(50% + ${h / 2 - 6}px)`;
-    this.fits.style.top = `calc(50% + ${h / 2 + 62}px)`;
+    this.actions.style.top = `calc(50% + ${h / 2 + 62}px)`;
     this.layout();
   }
 
@@ -143,6 +145,7 @@ export class Switcher {
       card.style.pointerEvents = a > 5 ? "none" : "auto";
       card.classList.toggle("center", o === 0);
     });
+    this.confirming = false;
     this.updatePreview();
     this.updateCaption();
   }
@@ -176,28 +179,49 @@ export class Switcher {
     const item = this.items[this.index];
     if (!item) {
       this.caption.innerHTML = `<div class="name t">${termHtml("> add_media")}</div><div class="sub t">${termHtml("images | videos | shaders | 3d_scenes")}</div>`;
-      this.fits.style.display = "none";
+      this.actions.style.display = "none";
       return;
     }
     this.caption.innerHTML = `<div class="name t"></div><div class="sub t"></div>`;
     setTerm(this.caption.querySelector<HTMLElement>(".name")!, `> ${item.name}`);
     setTerm(this.caption.querySelector<HTMLElement>(".sub")!, subtitle(item));
-    // Fit choice for this media (saved per media).
-    this.fits.style.display = "flex";
-    this.fits.innerHTML = "";
-    const current = this.host.fitFor(item.id);
-    for (const f of FIT_MODES) {
-      const b = document.createElement("button");
-      b.className = "cmd t";
-      setTerm(b, f.id === current ? `> ${f.id}` : `./${f.id}`);
-      b.classList.toggle("on", f.id === current);
-      b.addEventListener("click", (e) => {
+    this.renderActions(item);
+  }
+
+  private renderActions(item: MediaItem) {
+    this.actions.style.display = "flex";
+    this.actions.innerHTML = "";
+    const b = document.createElement("button");
+    b.className = "cmd t" + (this.confirming ? " on" : "");
+    setTerm(b, this.confirming ? "> confirm_delete" : "./delete");
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!this.confirming) {
+        this.confirming = true;
+        this.renderActions(item);
+      } else void this.remove(item);
+    });
+    this.actions.append(b);
+    if (this.confirming) {
+      const c = document.createElement("button");
+      c.className = "cmd t";
+      setTerm(c, "./keep");
+      c.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.host.setFit(item, f.id);
-        this.updateCaption();
+        this.confirming = false;
+        this.renderActions(item);
       });
-      this.fits.append(b);
+      this.actions.append(c);
     }
+  }
+
+  private async remove(item: MediaItem) {
+    this.confirming = false;
+    const ok = await api.deleteMedia(item.id).catch(() => false);
+    if (this.closed) return;
+    if (ok) this.host.deleted(item.id);
+    const next = this.items[this.index + 1] ?? this.items[this.index - 1];
+    await this.load(next && next.id !== item.id ? next.id : null);
   }
 
   private onWheel(e: WheelEvent) {

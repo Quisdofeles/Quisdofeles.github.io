@@ -1,57 +1,96 @@
-// The control pill: bottom centre of each monitor, hidden until the mouse comes near the
-// bottom edge, then it slides up. Commands: ./media ./effects ./modules — the one whose
-// panel is open reads "> name".
-import { setTerm } from "./term";
+// The control card: bottom centre of a monitor, shown only by middle-clicking the wallpaper
+// (middle-click again, or click anywhere else, to hide it). Two labelled rows:
+//   // open   ./media ./effects ./modules     (the open panel reads "> name")
+//   // fit    [fill] fit stretch               (for the current media; hidden without media)
+import type { FitMode } from "../bridge";
+import { setTerm, term } from "./term";
 
 export type PillKind = "media" | "effects" | "modules";
 const KINDS: PillKind[] = ["media", "effects", "modules"];
+const FITS: FitMode[] = ["fill", "fit", "stretch"];
 
-/** How close to the bottom edge (CSS px) the mouse must come to reveal the pill. */
-const REVEAL = 110;
-const HIDE_AFTER = 700;
+export interface PillHooks {
+  pick(kind: PillKind): void;
+  /** The current media's fit, or null when there's no media. */
+  fit(): FitMode | null;
+  setFit(fit: FitMode): void;
+}
 
 export class Pill {
   readonly el = document.createElement("nav");
   private buttons = new Map<PillKind, HTMLButtonElement>();
+  private fitButtons = new Map<FitMode, HTMLButtonElement>();
+  private fitRow: HTMLElement;
   private active: PillKind | null = null;
-  private hideTimer = 0;
   private suppressed = false;
 
-  constructor(
-    area: HTMLElement,
-    private size: { width: number; height: number; x: number; y: number },
-    onPick: (kind: PillKind) => void,
-  ) {
+  constructor(area: HTMLElement, private hooks: PillHooks) {
     this.el.className = "pill-bar glass pill";
+    const openRow = this.row("// open");
     for (const k of KINDS) {
-      const b = document.createElement("button");
-      b.className = "cmd t";
-      b.addEventListener("click", (e) => {
-        e.stopPropagation();
-        onPick(k);
-      });
+      const b = this.button(openRow, () => hooks.pick(k));
       this.buttons.set(k, b);
-      this.el.append(b);
+    }
+    this.fitRow = this.row("// fit");
+    for (const f of FITS) {
+      const b = this.button(this.fitRow, () => {
+        hooks.setFit(f);
+        this.render();
+      });
+      this.fitButtons.set(f, b);
     }
     this.render();
     area.append(this.el);
-    window.addEventListener("mousemove", (e) => this.onMove(e.clientX, e.clientY));
-    window.addEventListener("mouseleave", () => this.scheduleHide());
+    // A click anywhere else puts it away (unless a panel it opened is still up).
+    window.addEventListener("mousedown", (e) => {
+      if (e.button === 1 || !this.shown || this.active) return;
+      if (!this.el.contains(e.target as Node)) this.hide();
+    });
   }
 
-  private render() {
+  private row(label: string): HTMLElement {
+    const r = document.createElement("div");
+    r.className = "prow";
+    r.append(term(label, "plabel"));
+    this.el.append(r);
+    return r;
+  }
+
+  private button(row: HTMLElement, onClick: () => void): HTMLButtonElement {
+    const b = document.createElement("button");
+    b.className = "cmd t";
+    b.addEventListener("mousedown", (e) => e.stopPropagation());
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    row.append(b);
+    return b;
+  }
+
+  /** Refresh both rows (e.g. the media or its fit changed elsewhere). */
+  render() {
     for (const [k, b] of this.buttons) {
       setTerm(b, this.active === k ? `> ${k}` : `./${k}`);
       b.classList.toggle("on", this.active === k);
     }
+    const fit = this.hooks.fit();
+    this.fitRow.hidden = fit === null;
+    for (const [f, b] of this.fitButtons) {
+      setTerm(b, fit === f ? `[${f}]` : f);
+      b.classList.toggle("on", fit === f);
+    }
   }
 
-  /** Which panel is open (null = none). While one is open the pill stays up. */
+  get shown() {
+    return this.el.classList.contains("shown");
+  }
+
+  /** Which panel is open (null = none). While one is open the card stays up. */
   setActive(kind: PillKind | null) {
     this.active = kind;
     this.render();
     if (kind) this.show();
-    else this.scheduleHide();
   }
 
   /** Hide completely (the mixer covers the screen and has its own controls). */
@@ -60,27 +99,13 @@ export class Pill {
     if (on) this.el.classList.remove("shown");
   }
 
-  private onMove(x: number, y: number) {
-    const s = this.size;
-    const inArea = x >= s.x && x < s.x + s.width && y >= s.y && y < s.y + s.height;
-    const near = inArea && y >= s.y + s.height - REVEAL;
-    const overPill = this.el.matches(":hover");
-    if (near || overPill) this.show();
-    else if (!this.active) this.scheduleHide();
-  }
-
-  private show() {
+  show() {
     if (this.suppressed) return;
-    clearTimeout(this.hideTimer);
-    this.hideTimer = 0;
+    this.render();
     this.el.classList.add("shown");
   }
 
-  private scheduleHide() {
-    if (this.active || this.hideTimer) return;
-    this.hideTimer = window.setTimeout(() => {
-      this.hideTimer = 0;
-      if (!this.active) this.el.classList.remove("shown");
-    }, HIDE_AFTER);
+  hide() {
+    this.el.classList.remove("shown");
   }
 }

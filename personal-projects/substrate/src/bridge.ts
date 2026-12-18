@@ -65,6 +65,9 @@ export interface PlacedModule {
   id: string;
   x: number;
   y: number;
+  /** Size in grid units, if the user resized it (else the module's default size). */
+  w?: number;
+  h?: number;
 }
 
 export interface Weather {
@@ -121,6 +124,8 @@ export const api = {
   setEditMode: (on: boolean) => invoke("set_edit_mode", { on }),
   setWeatherWanted: (wanted: boolean) => invoke("set_weather_wanted", { wanted }),
   getWeather: () => invoke<Weather | null>("get_weather"),
+  /** Move a media file to the Recycle Bin. */
+  deleteMedia: (id: string) => invoke<boolean>("delete_media", { id }),
   setMetricsWanted: (wanted: boolean) => invoke("set_metrics_wanted", { wanted }),
   enableCpuTemp: () => invoke<boolean>("enable_cpu_temp"),
   listMedia: () => invoke<MediaItem[]>("list_media"),
@@ -137,6 +142,9 @@ export const events = {
     getCurrentWebviewWindow().listen<{ x: number; y: number; delta: number }>("substrate:wheel", (e) => cb(e.payload)),
   onFront: (cb: (front: boolean) => void) =>
     getCurrentWebviewWindow().listen<boolean>("substrate:front", (e) => cb(e.payload)),
+  /** Middle-click on the bare desktop, forwarded by the app (physical px in this window). */
+  onMiddle: (cb: (p: { x: number; y: number }) => void) =>
+    getCurrentWebviewWindow().listen<{ x: number; y: number }>("substrate:middle", (e) => cb(e.payload)),
   onWeather: (cb: (w: Weather) => void) => listen<Weather>("substrate:weather", (e) => cb(e.payload)),
   onMetrics: (cb: (m: Metrics) => void) => listen<Metrics>("substrate:metrics", (e) => cb(e.payload)),
   onConfig: (cb: () => void) => listen("substrate:config", () => cb()),

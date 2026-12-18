@@ -87,13 +87,16 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 /* ---------- Control pill (bottom centre, slides up near the bottom edge) ---------- */
 .pill-bar {
   left: 50%; bottom: 28px; z-index: 40;
-  display: flex; gap: 22px; padding: 6px 20px;
+  display: grid; gap: 2px; padding: 10px 22px;
   transform: translate(-50%, calc(100% + 40px));
   transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 0.32s;
   visibility: hidden; /* no blur cost while hidden */
 }
 .pill-bar.shown { transform: translate(-50%, 0); visibility: visible; transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s; }
-.pill-bar .cmd { padding: 8px 2px; }
+.pill-bar .cmd { padding: 6px 2px; }
+.pill-bar .prow { display: flex; align-items: center; gap: 22px; }
+.pill-bar .plabel { width: 7ch; }
+.pill-bar .prow[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .pill-bar { transition: none; } }
 
 /* ---------- Empty state, front chip ---------- */
@@ -103,31 +106,33 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 }
 .front-chip { top: 24px; left: 50%; transform: translateX(-50%); padding: 8px 18px; display: flex; gap: 18px; align-items: center; z-index: 45; border-radius: var(--r-pill); }
 
-/* ---------- Modules ---------- */
+/* ---------- Modules ----------
+   Everything inside a module is sized in em: the module's font-size is 13px at its default
+   size and scales when the user resizes it (modules/host.ts → place). */
 .modules { position: absolute; inset: 0; pointer-events: none; }
-.module { position: absolute; pointer-events: auto; }
-.module.card { padding: 18px 20px; display: flex; flex-direction: column; }
-.module .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.module { position: absolute; pointer-events: auto; font-size: var(--label); box-sizing: border-box; }
+.module.mod-card { padding: 1.38em 1.54em; display: flex; flex-direction: column; overflow: hidden; }
+.module .row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.92em; }
 
-.mod-wordmark { display: flex; align-items: center; padding-left: 12px; }
-.mod-wordmark .display { font-size: 22px; letter-spacing: 0.02em; line-height: 1; }
+.mod-wordmark { display: flex; align-items: center; padding-left: 0.92em; }
+.mod-wordmark .display { font-size: 1.69em; letter-spacing: 0.02em; line-height: 1; }
 
-.mod-date .display.big { font-size: 66px; margin-top: auto; }
-.mod-date .display.month { font-size: 17px; margin-top: 14px; line-height: 1; }
+.mod-date .display.big { font-size: 5.08em; margin-top: auto; }
+.mod-date .display.month { font-size: 1.31em; margin-top: 0.83em; line-height: 1; }
 
-.mod-clock .display.big { font-size: 66px; margin-top: auto; }
-.mod-clock .city { margin-top: 18px; }
+.mod-clock .display.big { font-size: 5.08em; margin-top: auto; }
+.mod-clock .city { margin-top: 1.38em; }
 
-.mod-weather { flex-direction: row !important; align-items: center; justify-content: space-between; }
-.mod-weather .display.big { font-size: 66px; position: relative; padding-right: 0.2em; }
-.mod-weather .deg { font-family: var(--mono); font-size: 0.42em; position: absolute; top: -0.12em; right: -0.12em; }
-.mod-weather .right { display: grid; gap: 10px; justify-items: end; }
+.mod-weather.mod-card { flex-direction: row; align-items: center; justify-content: space-between; }
+.mod-weather .display.big { font-size: 5.08em; position: relative; padding-right: 0.32em; }
+.mod-weather .deg { font-family: var(--mono); font-size: 0.42em; position: absolute; top: -0.12em; right: 0; }
+.mod-weather .right { display: grid; gap: 0.77em; justify-items: end; }
 
-.mod-system .grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; row-gap: 24px; margin-top: 22px; }
-.mod-system .cell { display: grid; gap: 10px; min-width: 0; }
-.mod-system .val { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.mod-system .display { font-size: 32px; }
-.mod-system .unit { font-size: var(--label); }
+.mod-system .grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2.15em; row-gap: 1.85em; margin-top: 1.7em; }
+.mod-system .cell { display: grid; gap: 0.77em; min-width: 0; }
+.mod-system .val { display: flex; align-items: baseline; gap: 0.46em; min-width: 0; }
+.mod-system .display { font-size: 2.46em; }
+.mod-system .unit { font-size: 1em; }
 .mod-system .act { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink-word); text-decoration: underline dotted; text-underline-offset: 3px; }
 .bar { position: relative; height: 3px; background: var(--ink-faint); overflow: hidden; }
 .bar > span { position: absolute; inset: 0 auto 0 0; background: var(--ink); transition: width 0.6s ease-out; }
@@ -141,7 +146,8 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 }
 .area.editing .modules { z-index: 2; }
 .area.editing .module { cursor: grab; }
-.area.editing .module.dragging { cursor: grabbing; z-index: 5; transition: none; }
+.area.editing .module.dragging { cursor: grabbing; z-index: 5; }
+.area.editing .module.resizing { z-index: 5; }
 .area.editing .module.bad { opacity: 0.45; }
 .module .remove {
   position: absolute; top: -9px; right: -9px; width: 22px; height: 22px; padding: 0;
@@ -150,7 +156,15 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
   background: rgba(12, 12, 14, 0.8); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
 }
 .area.editing .module .remove { display: grid; }
-.module.card .remove { top: 10px; right: 10px; } /* inside: glass clips what overhangs */
+.module.mod-card .remove { top: 10px; right: 10px; } /* inside: the card clips what overhangs */
+/* Resize handle: a corner bracket, bottom right, only while arranging. */
+.module .resize {
+  position: absolute; right: 6px; bottom: 6px; width: 16px; height: 16px; display: none; cursor: nwse-resize; z-index: 3;
+  border-right: 2px solid rgba(255, 255, 255, 0.7); border-bottom: 2px solid rgba(255, 255, 255, 0.7); border-radius: 0 0 6px 0;
+}
+.module .resize:hover, .module.resizing .resize { border-color: #fff; }
+.area.editing .module .resize { display: block; }
+.mod-wordmark .resize { right: -4px; bottom: -4px; }
 .area.mixing .modules { visibility: hidden; } /* the mixer needs the screen edges */
 .module .remove:hover { background: #fff; color: #000; }
 /* The wordmark has no card: show its footprint while arranging. */
@@ -274,4 +288,4 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 }
 .switcher .caption { position: absolute; left: 0; right: 0; text-align: center; pointer-events: none; display: grid; gap: 8px; justify-items: center; }
 .switcher .caption .name { font-size: 16px; color: var(--ink); }
-.switcher .fits { left: 50%; transform: translateX(-50%); display: flex; gap: 18px; padding: 4px 18px; border-radius: var(--r-pill); }
+.switcher .actions { position: absolute; left: 50%; transform: translateX(-50%); display: flex; gap: 18px; }

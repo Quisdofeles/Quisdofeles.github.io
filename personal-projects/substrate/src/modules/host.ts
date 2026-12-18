@@ -1,12 +1,13 @@
-// The modules on one monitor: placing them, edit mode (dot grid, drag, remove) and feeding
-// them metrics and weather.
+// The modules on one monitor: placing them, edit mode (dot grid, move, resize, remove) and
+// feeding them metrics and weather.
 //
 // Dragging works on the wallpaper behind the desktop icons: in edit mode Rust hands the left
 // button to this page (see src-tauri/src/input.rs → edit hook) and keeps sending moves until
-// the button is released, wherever the cursor goes.
+// the button is released, wherever the cursor goes. Windows doesn't count that button as held
+// (the hook swallowed it), so a drag ends ONLY on mouseup, never on `buttons === 0`.
 import type { Metrics, PlacedModule, Weather } from "../bridge";
 import { el } from "./dom";
-import { GRID, fits, gridFor, nearestFree, pixelRect, settle, type Grid } from "./layout";
+import { GRID, boxOf, fits, gridFor, nearestFree, pixelRect, settle, sizeRange, type Box, type Grid } from "./layout";
 import { findModule } from "./registry";
 import type { ModuleDef, ModuleInstance } from "./types";
 
@@ -23,6 +24,20 @@ export interface ModuleHost {
   lastWeather(): Weather | null;
 }
 
+/** Base text size of a module at its default size; everything inside is sized in em. */
+const BASE_FONT = 13;
+
+interface Gesture {
+  kind: "move" | "resize";
+  m: PlacedModule;
+  live: Live;
+  sx: number;
+  sy: number;
+  start: Box;
+  now: Box;
+  ok: boolean;
+}
+
 export class ModuleLayer {
   readonly el = el("div", "modules");
   private grid: Grid;
@@ -30,13 +45,13 @@ export class ModuleLayer {
   private layout: PlacedModule[] = [];
   private live = new Map<string, Live>();
   private editing = false;
-  private drag: { m: PlacedModule; live: Live; sx: number; sy: number; ox: number; oy: number; x: number; y: number; ok: boolean } | null = null;
+  private gesture: Gesture | null = null;
 
   constructor(private area: HTMLElement, size: { width: number; height: number }, private host: ModuleHost) {
     this.grid = gridFor(size.width, size.height);
     area.append(this.el);
     window.addEventListener("mousemove", (e) => this.onMove(e));
-    window.addEventListener("mouseup", (e) => this.onUp(e));
+    window.addEventListener("mouseup", () => this.onUp());
   }
 
   get placed() {
@@ -65,9 +80,9 @@ export class ModuleLayer {
       }
     }
     for (const m of this.layout) {
-      let l = this.live.get(m.id);
-      if (!l) l = this.mount(m);
-      if (l) this.position(l, m.x, m.y);
+      const l = this.live.get(m.id) ?? this.mount(m);
+      const b = boxOf(m);
+      if (l && b) this.place(l, b);
     }
     return this.layout;
   }
@@ -75,7 +90,8 @@ export class ModuleLayer {
   private mount(m: PlacedModule): Live | undefined {
     const def = findModule(m.id);
     if (!def) return;
-    const box = el("div", `module${def.card ? " card glass" : ""}`);
+    // "mod-card", not "card": the media carousel owns .card (opaque thumbnails).
+    const box = el("div", `module${def.card ? " mod-card glass" : ""}`);
     box.dataset.module = def.id;
     const inst = def.mount(box);
     const remove = el("button", "remove t", "x");
@@ -85,8 +101,11 @@ export class ModuleLayer {
       e.stopPropagation();
       this.toggle(def.id);
     });
-    box.append(remove);
-    box.addEventListener("mousedown", (e) => this.onDown(e, def.id));
+    const handle = el("div", "resize");
+    handle.title = "drag to resize";
+    handle.addEventListener("mousedown", (e) => this.onDown(e, def.id, "resize"));
+    box.append(remove, handle);
+    box.addEventListener("mousedown", (e) => this.onDown(e, def.id, "move"));
     this.el.append(box);
     const live = { def, box, inst };
     this.live.set(def.id, live);
@@ -97,9 +116,17 @@ export class ModuleLayer {
     return live;
   }
 
-  private position(l: Live, x: number, y: number) {
-    const r = pixelRect(this.grid, x, y, l.def.w, l.def.h);
-    Object.assign(l.box.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
+  /** Position and size a module; its contents scale with the smaller of its two stretches. */
+  private place(l: Live, b: Box) {
+    const r = pixelRect(this.grid, b);
+    const scale = Math.min(b.w / l.def.w, b.h / l.def.h);
+    Object.assign(l.box.style, {
+      left: `${r.x}px`,
+      top: `${r.y}px`,
+      width: `${r.width}px`,
+      height: `${r.height}px`,
+      fontSize: `${(BASE_FONT * scale).toFixed(2)}px`,
+    });
   }
 
   /** Add a module (at the nearest free spot to the middle) or remove it. */
@@ -109,7 +136,7 @@ export class ModuleLayer {
     } else {
       const def = findModule(id);
       if (!def) return;
-      const spot = nearestFree(this.grid, this.layout, id, Math.round((this.grid.cols - def.w) / 2), Math.round((this.grid.rows - def.h) / 3));
+      const spot = nearestFree(this.grid, this.layout, def.w, def.h, Math.round((this.grid.cols - def.w) / 2), Math.round((this.grid.rows - def.h) / 3));
       if (!spot) return; // no room anywhere
       this.layout = [...this.layout, { id, ...spot }];
     }
@@ -127,7 +154,7 @@ export class ModuleLayer {
     } else if (!on) {
       this.gridEl?.remove();
       this.gridEl = null;
-      this.cancelDrag();
+      this.cancel();
     }
   }
 
@@ -139,57 +166,69 @@ export class ModuleLayer {
     for (const l of this.live.values()) l.inst.weather?.(w);
   }
 
-  // ---------- drag ----------
-  private onDown(e: MouseEvent, id: string) {
+  // ---------- move / resize ----------
+  private onDown(e: MouseEvent, id: string, kind: Gesture["kind"]) {
     if (!this.editing || e.button !== 0) return;
     const m = this.layout.find((p) => p.id === id);
     const live = this.live.get(id);
-    if (!m || !live) return;
+    const b = m && boxOf(m);
+    if (!m || !live || !b) return;
     e.preventDefault();
     e.stopPropagation();
-    this.drag = { m, live, sx: e.clientX, sy: e.clientY, ox: m.x, oy: m.y, x: m.x, y: m.y, ok: true };
-    live.box.classList.add("dragging");
+    if (this.gesture) this.onUp(); // a release we never heard about
+    this.gesture = { kind, m, live, sx: e.clientX, sy: e.clientY, start: b, now: { ...b }, ok: true };
+    live.box.classList.add(kind === "move" ? "dragging" : "resizing");
   }
 
   private onMove(e: MouseEvent) {
-    const d = this.drag;
-    if (!d) return;
-    if ((e.buttons & 1) === 0 && e.type === "mousemove" && performance.now() - lastDown > 300) {
-      // The release happened somewhere we never heard about: drop where we are.
-      this.onUp(e);
-      return;
+    const g = this.gesture;
+    if (!g) return;
+    const dx = Math.round((e.clientX - g.sx) / GRID.unit);
+    const dy = Math.round((e.clientY - g.sy) / GRID.unit);
+    const next = { ...g.start };
+    if (g.kind === "move") {
+      next.x = Math.max(0, Math.min(this.grid.cols - next.w, g.start.x + dx));
+      next.y = Math.max(0, Math.min(this.grid.rows - next.h, g.start.y + dy));
+    } else {
+      const r = sizeRange(g.m.id);
+      next.w = Math.max(r.minW, Math.min(r.maxW, this.grid.cols - next.x, g.start.w + dx));
+      next.h = Math.max(r.minH, Math.min(r.maxH, this.grid.rows - next.y, g.start.h + dy));
     }
-    const x = Math.round(d.ox + (e.clientX - d.sx) / GRID.unit);
-    const y = Math.round(d.oy + (e.clientY - d.sy) / GRID.unit);
-    const cx = Math.max(0, Math.min(this.grid.cols - d.live.def.w, x));
-    const cy = Math.max(0, Math.min(this.grid.rows - d.live.def.h, y));
-    if (cx === d.x && cy === d.y) return;
-    d.x = cx;
-    d.y = cy;
-    d.ok = fits(this.grid, this.layout, d.m.id, cx, cy, d.m);
-    d.live.box.classList.toggle("bad", !d.ok);
-    this.position(d.live, cx, cy);
+    if (next.x === g.now.x && next.y === g.now.y && next.w === g.now.w && next.h === g.now.h) return;
+    g.now = next;
+    g.ok = fits(this.grid, this.layout, next, g.m);
+    g.live.box.classList.toggle("bad", !g.ok);
+    this.place(g.live, next);
   }
 
-  private onUp(_e: MouseEvent) {
-    const d = this.drag;
-    if (!d) return;
-    this.drag = null;
-    d.live.box.classList.remove("dragging", "bad");
-    if (d.ok && (d.x !== d.ox || d.y !== d.oy)) {
-      d.m.x = d.x;
-      d.m.y = d.y;
+  private onUp() {
+    const g = this.gesture;
+    if (!g) return;
+    this.gesture = null;
+    g.live.box.classList.remove("dragging", "resizing", "bad");
+    const changed = g.now.x !== g.start.x || g.now.y !== g.start.y || g.now.w !== g.start.w || g.now.h !== g.start.h;
+    if (g.ok && changed) {
+      g.m.x = g.now.x;
+      g.m.y = g.now.y;
+      const d = g.live.def;
+      if (g.now.w === d.w && g.now.h === d.h) {
+        delete g.m.w;
+        delete g.m.h;
+      } else {
+        g.m.w = g.now.w;
+        g.m.h = g.now.h;
+      }
       this.host.save(this.layout);
     }
-    this.position(d.live, d.m.x, d.m.y);
+    this.place(g.live, boxOf(g.m)!);
   }
 
-  private cancelDrag() {
-    if (!this.drag) return;
-    const d = this.drag;
-    this.drag = null;
-    d.live.box.classList.remove("dragging", "bad");
-    this.position(d.live, d.m.x, d.m.y);
+  private cancel() {
+    const g = this.gesture;
+    if (!g) return;
+    this.gesture = null;
+    g.live.box.classList.remove("dragging", "resizing", "bad");
+    this.place(g.live, boxOf(g.m)!);
   }
 
   dispose() {
@@ -199,8 +238,3 @@ export class ModuleLayer {
     this.gridEl?.remove();
   }
 }
-
-// Forwarded presses can arrive a moment before the page's button state catches up; the
-// "button no longer held" check in onMove ignores the first 300 ms after a press.
-let lastDown = 0;
-window.addEventListener("mousedown", () => (lastDown = performance.now()), { capture: true });
