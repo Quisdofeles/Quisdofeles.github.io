@@ -438,6 +438,8 @@ class Wall {
   }
 
   private openEffects(area: Area) {
+    // The library takes the bottom of the screen: the control card steps aside (as for modules).
+    area.pill.setSuppressed(true);
     const lib: EffectsLibrary = new EffectsLibrary(
       area.el,
       {
@@ -470,7 +472,11 @@ class Wall {
           this.applyEffect();
         },
         preview: (p) => this.viewport.snapshot(p.layers, 184, 104),
-        onClose: () => this.panel === panel && this.setPanel(null),
+        onClose: () => {
+          area.pill.setSuppressed(false);
+          area.pill.hide();
+          if (this.panel === panel) this.setPanel(null);
+        },
       },
       `${this.view().media ?? ""}|${this.viewport.rect.width}`,
     );
