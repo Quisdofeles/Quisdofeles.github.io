@@ -7,7 +7,11 @@
 //!
 //! Cost control: mouse moves are coalesced to ~120 per second, and while every wallpaper is
 //! paused (e.g. a fullscreen game) moves aren't forwarded at all: only button presses are, so
-//! a middle-click on another monitor's desktop still works while you play.
+//! a side-button press on another monitor's desktop still works while you play.
+//!
+//! The side mouse buttons (back / forward) open the media carousel: they reach the page as a
+//! `substrate:summon` event, never as posted messages (Chromium would navigate "back"). The
+//! middle button is not used (it proved unreliable on the user's mouse).
 
 use crate::desktop::{self, Hwnd};
 use crate::AppState;
@@ -17,7 +21,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows_sys::Win32::UI::Input::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -123,7 +127,8 @@ fn target_for(wall: Hwnd) -> Hwnd {
 }
 
 fn button_state() -> usize {
-    let down = |vk: i32| unsafe { (GetKeyState(vk) as u16 & 0x8000) != 0 };
+    // The live state: this thread never handles mouse messages, so its own key state is stale.
+    let down = |vk: i32| unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };
     let mut s = 0usize;
     if down(0x01) { s |= MK_LBUTTON; }
     if down(0x02) { s |= MK_RBUTTON; }
@@ -305,13 +310,10 @@ unsafe fn forward(msg: u32, wheel: i16) {
         f.hover = target;
     }
     let keys = button_state();
-    if msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP {
-        // Middle-click opens the control card. A posted message is sometimes dropped by
-        // Chromium while its window isn't active, so the press goes to the page as an event.
-        if msg == WM_MBUTTONDOWN {
-            let (x, y) = desktop::screen_to_client(target, pt.x, pt.y);
-            send_event(wall, "substrate:middle", Wheel { x, y, delta: 0 });
-        }
+    if msg == WM_XBUTTONDOWN {
+        // A side button opens the media carousel: sent as an event, not a posted message.
+        let (x, y) = desktop::screen_to_client(target, pt.x, pt.y);
+        send_event(wall, "substrate:summon", Wheel { x, y, delta: 0 });
         return;
     }
     if msg == WM_MOUSEWHEEL {
@@ -347,8 +349,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     (RI_MOUSE_LEFT_BUTTON_UP, WM_LBUTTONUP),
                     (RI_MOUSE_RIGHT_BUTTON_DOWN, WM_RBUTTONDOWN),
                     (RI_MOUSE_RIGHT_BUTTON_UP, WM_RBUTTONUP),
-                    (RI_MOUSE_MIDDLE_BUTTON_DOWN, WM_MBUTTONDOWN),
-                    (RI_MOUSE_MIDDLE_BUTTON_UP, WM_MBUTTONUP),
+                    (RI_MOUSE_BUTTON_4_DOWN, WM_XBUTTONDOWN),
+                    (RI_MOUSE_BUTTON_5_DOWN, WM_XBUTTONDOWN),
                 ];
                 let mut any_button = false;
                 let mut pt = POINT { x: 0, y: 0 };
@@ -360,7 +362,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                             any_button = true;
                             continue; // the edit hook already handed this one to the page
                         }
-                        forward(WM_MOUSEMOVE, 0); // make sure the page knows where we are
+                        if wm != WM_XBUTTONDOWN {
+                            forward(WM_MOUSEMOVE, 0); // make sure the page knows where we are
+                        }
                         forward(wm, 0);
                         any_button = true;
                     }

@@ -52,6 +52,8 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .cmd { background: none; border: 0; padding: 6px 2px; cursor: pointer; color: var(--ink-word); }
 .cmd:hover { color: var(--ink); }
 .cmd:hover .sym { color: var(--ink-word); }
+/* Every command-style button underlines on hover, app-wide. */
+.cmd:not([disabled]):hover, .module .act:hover { text-decoration: underline solid; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .cmd.on { color: var(--ink); }
 .cmd:focus-visible { outline: 1px solid var(--ink-word); outline-offset: 2px; border-radius: 4px; }
 .cmd[disabled] { opacity: 0.35; cursor: default; }
@@ -115,25 +117,99 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .module.mod-card { padding: 1.38em 1.54em; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--mod-radius, var(--r-card)); }
 .module .row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.92em; }
 
-.mod-wordmark.mod-card { justify-content: center; gap: 0.62em; }
+.mod-wordmark.mod-card { justify-content: center; gap: 0.62em; padding-block: 1.08em; }
 .mod-wordmark .display { font-size: 2em; letter-spacing: 0.02em; line-height: 1; }
 
-/* date_time and weather share one shape: a label row on top, a big value bottom left
-   (with a small unit beside it), details bottom right. */
-.mod-pair .bottom { margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 1.23em; }
-.mod-pair .val { display: flex; align-items: baseline; gap: 0.46em; }
-.mod-pair .display.big { font-size: 5.08em; }
-.mod-pair .side { display: grid; gap: 0.77em; justify-items: end; padding-bottom: 0.1em; }
-.mod-pair .side-big { font-size: 2.46em; }
+/* Shared module pieces (all in em, so they scale with the card). */
+.module .hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 1.23em; }
+.module .val { display: flex; align-items: baseline; gap: 0.46em; min-width: 0; }
+.module .side { display: grid; gap: 0.62em; justify-items: end; text-align: right; }
+.module .stack { display: grid; gap: 0.38em; }
+.module .display.big { font-size: 5.08em; }
+/* Thuast digits slant up to 0.22em past their own width: room so what follows never overlaps. */
+.module .display { padding-right: 0.22em; }
+/* ...unless nothing follows it. */
+.module .side .display, .mod-wordmark .display { padding-right: 0; }
+.module .side-big { font-size: 2.46em; }
+.module .hi-word { color: var(--ink); }
+.module .chips { display: flex; align-items: center; gap: 0.92em; }
+.module .cmd { padding: 0.23em 0.08em; }
+.module .act { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink-word); text-decoration: underline dotted; text-underline-offset: 3px; }
+.module .tail { text-align: right; }
+.spark { display: block; width: 100%; height: 100%; overflow: visible; }
+.spark-area { fill: rgba(255, 255, 255, 0.1); }
+.spark-line { fill: none; stroke: rgba(255, 255, 255, 0.78); stroke-width: 1.3px; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 
-.mod-system .grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2.15em; row-gap: 1.85em; margin-top: 1.7em; }
-.mod-system .cell { display: grid; gap: 0.77em; min-width: 0; }
-.mod-system .val { display: flex; align-items: baseline; gap: 0.46em; min-width: 0; }
-.mod-system .display { font-size: 2.46em; }
-.mod-system .unit { font-size: 1em; }
-.mod-system .act { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink-word); text-decoration: underline dotted; text-underline-offset: 3px; }
-.bar { position: relative; height: 3px; background: var(--ink-faint); overflow: hidden; }
-.bar > span { position: absolute; inset: 0 auto 0 0; background: var(--ink); transition: width 0.6s ease-out; }
+/* date_time */
+.mod-datetime .hero { margin-top: auto; padding-top: 1.08em; }
+/* The time sits on the date's line: everything on one baseline at the bottom. */
+.mod-datetime .val { align-items: flex-end; }
+.mod-datetime .val .display.big { line-height: 0.8; }
+.mod-datetime .bar { margin-top: 1.23em; }
+.mod-datetime .foot { margin-top: 0.85em; }
+
+/* weather */
+.mod-weather .hero { margin-top: 0.92em; align-items: center; }
+.mod-weather .foot { margin-top: auto; padding-top: 0.85em; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
+
+/* diagnostics + network: rows of label | value | graph | tail */
+.mod-diag .rows { display: grid; gap: 0.85em; margin-top: 1.08em; }
+.mod-diag .drow { display: grid; grid-template-columns: 8ch 10.8em 1fr 3.2em; column-gap: 0.92em; align-items: center; }
+.mod-diag .drow .display { font-size: 2.15em; }
+.mod-diag .graph { height: 1.85em; display: flex; align-items: center; min-width: 0; }
+.mod-diag .graph .bar { width: 100%; }
+.mod-diag .foot { margin-top: auto; padding-top: 0.85em; }
+.mod-net .rows { margin: auto 0; padding-top: 1.08em; gap: 1.23em; }
+.mod-net .graph { height: 2.46em; }
+.mod-net .drow { grid-template-columns: 7ch 8.6em 1fr; }
+
+/* calendar */
+.mod-calendar .cal-head { align-items: flex-end; }
+.mod-calendar .display.month { font-size: 2.46em; }
+.mod-calendar .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 0.3em; margin-top: 1.08em; text-align: center; }
+.mod-calendar .dow { padding-bottom: 0.38em; }
+.mod-calendar .dow, .mod-calendar .dow .sym { color: var(--ink-sym); }
+.mod-calendar .day { color: var(--ink-word); padding: 0.3em 0; border-radius: 0.5em; }
+.mod-calendar .day.past { color: var(--ink-sym); }
+.mod-calendar .day.out { color: rgba(255, 255, 255, 0.16); }
+/* A holiday: a dot under the number. The user's own dates (birthday): a ring around it. */
+.mod-calendar .day { position: relative; }
+.mod-calendar .day.holiday::after {
+  content: ""; position: absolute; left: 50%; bottom: 0.08em; width: 0.23em; height: 0.23em;
+  margin-left: -0.115em; border-radius: 50%; background: currentColor;
+}
+.mod-calendar .day.holiday:not(.today) { color: var(--ink); }
+.mod-calendar .day.mine:not(.today) { color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink-word); }
+.mod-calendar .day.today { background: var(--ink); color: #000; }
+.mod-calendar .foot { margin-top: auto; padding-top: 0.62em; }
+
+
+/* focus_timer */
+.mod-focus .hero { margin-top: auto; padding-top: 0.85em; }
+.mod-focus .bar { margin-top: 1.08em; }
+.mod-focus .foot { margin-top: 0.77em; }
+.mod-focus.done { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: var(--glass-shadow), 0 0 0 1px rgba(255, 255, 255, 0.55), 0 0 28px rgba(255, 255, 255, 0.22); } }
+
+/* now_playing */
+.mod-np .np-info { margin-top: auto; padding-top: 1.08em; display: flex; align-items: center; gap: 1.08em; min-width: 0; }
+.mod-np .np-text { display: grid; gap: 0.46em; min-width: 0; flex: 1; }
+.mod-np .np-logo { display: none; flex: none; width: 2.62em; height: 2.62em; color: var(--ink); }
+.mod-np.has-logo .np-logo { display: block; }
+.mod-np .np-logo svg { display: block; width: 100%; height: 100%; fill: currentColor; }
+.mod-np .np-title, .mod-np .np-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mod-np .np-artist { color: var(--ink-word); }
+.mod-np.idle .np-title { color: var(--ink-word); }
+.mod-np.idle .np-artist { color: var(--ink-sym); }
+.mod-np .np-foot { display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 1.23em; margin-top: 1.08em; }
+.mod-np .np-foot .display { font-size: 2.15em; }
+
+/* ASCII bars (dom.ts → Bar): [████▓░░░░]. Brackets in the UI font, blocks in Consolas. */
+.bar { display: block; min-width: 0; overflow: hidden; white-space: pre; line-height: 1; }
+.bar .bar-on, .bar .bar-edge, .bar .bar-off { font-family: Consolas, "Cascadia Mono", monospace; font-size: 0.9em; letter-spacing: 0.22em; }
+.bar .bar-off { margin-right: -0.22em; } /* no gap after the last cell, before the ] */
+.bar .bar-on, .bar .bar-edge { color: var(--ink); }
+.bar .bar-off { color: var(--ink-sym); }
 
 /* ---------- Module edit mode ----------
    The grid snaps but isn't drawn; the wallpaper dims so the modules stand out. */
@@ -144,13 +220,19 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .area.editing .module.resizing { z-index: 5; }
 .area.editing .module.bad { opacity: 0.45; }
 /* Edit controls are plain terminal text in the card's corners, at a fixed 13px whatever the
-   module's scale: [x] top right removes, _| bottom right drags to resize. */
+   module's scale: [x] top right removes, the corner bottom right drags to resize. */
 .module .remove, .module .resize {
   position: absolute; display: none; z-index: 3; font-size: var(--label); line-height: 1;
   padding: 6px 8px; background: rgba(12, 12, 14, 0.94); border: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
 }
 .module .remove { top: 8px; right: 8px; cursor: pointer; }
-.module .resize { right: 8px; bottom: 8px; cursor: nwse-resize; }
+.module .resize { right: 8px; bottom: 8px; width: 29px; height: 25px; padding: 0; cursor: nwse-resize; }
+/* An L turned to the bottom right, both arms the same length. */
+.module .resize .corner {
+  position: absolute; right: 9px; bottom: 8px; width: 9px; height: 9px;
+  border-right: 1.5px solid var(--ink-word); border-bottom: 1.5px solid var(--ink-word);
+}
+.module .resize:hover .corner, .module.resizing .resize .corner { border-color: var(--ink); }
 .module .resize .sym, .module .remove .sym { color: var(--ink-word); }
 .module .remove:hover .sym, .module .resize:hover .sym, .module.resizing .resize .sym { color: var(--ink); }
 .area.editing .module .remove, .area.editing .module .resize { display: block; }
@@ -170,6 +252,20 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .library .shelf::-webkit-scrollbar { display: none; }
 .library .lib-row { display: flex; align-items: center; gap: 18px; margin-top: 12px; }
 .library .lib-label, .library .lib-label .sym { color: var(--ink-sym); margin-right: 6px; }
+.library .lib-range { width: 240px; }
+/* Scrolling a library row: the cue sits at the row's right; the row fades where there's more. */
+.library .scroll-cue { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.library .scroll-cue .lib-label { margin-right: 4px; }
+.library .scroll-track { letter-spacing: 0.04em; }
+.library .scroll-track .sym { color: var(--ink-sym); }
+.library .scroll-track .thumb { color: var(--ink-word); }
+.library .shelf {
+  --fade-l: 0px; --fade-r: 0px;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+}
+.library .shelf.more-left { --fade-l: 64px; }
+.library .shelf.more-right { --fade-r: 64px; }
+.library .lib-val { min-width: 6ch; }
 
 .preset-card { flex: none; width: 184px; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; display: grid; gap: 9px; }
 .preset-card .thumb {

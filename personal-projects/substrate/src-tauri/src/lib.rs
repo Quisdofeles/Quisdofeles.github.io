@@ -13,6 +13,7 @@ mod settings;
 mod updates;
 mod wallpaper;
 mod weather;
+mod nowplaying;
 
 use settings::{FullscreenPause, Settings};
 use std::collections::HashMap;
@@ -279,6 +280,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     input::spawn(handle.clone());
     metrics::spawn(handle.clone());
     weather::spawn(handle.clone());
+    nowplaying::spawn(handle.clone());
     Ok(())
 }
 
@@ -336,6 +338,8 @@ pub fn run() {
             set_front,
             set_edit_mode,
             set_weather_wanted,
+            nowplaying::set_now_playing_wanted,
+            nowplaying::media_control,
             get_weather,
             enable_cpu_temp,
             media::list_media,

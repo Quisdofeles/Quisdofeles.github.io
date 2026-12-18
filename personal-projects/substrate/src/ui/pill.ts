@@ -1,5 +1,5 @@
-// The control card: bottom centre of a monitor. Middle-clicking the wallpaper opens the media
-// carousel with this card under it (middle-click again to close both). Two labelled rows:
+// The control card: bottom centre of a monitor. A side mouse button (back / forward) on the
+// wallpaper opens the media carousel with this card under it (press again to close both). Two labelled rows:
 //   // configure  ./effects ./modules        (the open panel reads "> name")
 //   // display    [fill] fit stretch         (for the current media; hidden without media)
 // Labels sit a step dimmer than the commands.
@@ -44,7 +44,7 @@ export class Pill {
     area.append(this.el);
     // A click anywhere else puts it away (unless a panel it opened is still up).
     window.addEventListener("mousedown", (e) => {
-      if (e.button === 1 || !this.shown || this.active) return;
+      if (e.button === 3 || e.button === 4 || !this.shown || this.active) return;
       if (!this.el.contains(e.target as Node)) this.hide();
     });
   }

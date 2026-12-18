@@ -9,7 +9,7 @@
 // Shared by every monitor: media and effect preset. Per monitor: module layout.
 import "@fontsource/share-tech-mono/400.css";
 import "./ui/styles.css";
-import { api, events, type FitMode, type MediaItem, type Metrics, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
+import { api, events, type FitMode, type MediaItem, type Metrics, type NowPlaying, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
 import { clonePreset, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
 import { ModuleLayer } from "./modules/host";
 import { defaultLayout, gridFor, type Rect } from "./modules/layout";
@@ -59,8 +59,11 @@ for (const type of ["mousedown", "mouseup", "click", "auxclick", "dblclick"] as 
   );
 }
 
-// Middle-click must never start the browser's autoscroll; no context menu either.
-window.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
+// Middle-click must never start the browser's autoscroll, and the side buttons must never
+// navigate back/forward (they open the media carousel); no context menu either.
+const SIDE_BUTTONS = [3, 4];
+for (const t of ["mousedown", "mouseup", "auxclick"] as const)
+  window.addEventListener(t, (e) => (e.button === 1 || SIDE_BUTTONS.includes(e.button)) && e.preventDefault());
 window.addEventListener("contextmenu", (e) => e.preventDefault());
 
 /** Settings key of the one setup all monitors share. */
@@ -94,6 +97,7 @@ class Wall {
   private media: MediaItem[] = [];
   private metrics: Metrics | null = null;
   private weather: Weather | null = null;
+  private nowPlaying: NowPlaying | null = null;
   private panel: OpenPanel | null = null;
   private mixer: Mixer | null = null;
   /** What this window is showing, to notice changes made on another monitor. */
@@ -183,13 +187,17 @@ class Wall {
       const target = document.elementFromPoint(cx, cy) ?? document.body;
       target.dispatchEvent(new WheelEvent("wheel", { deltaY: -delta, deltaMode: 0, clientX: cx, clientY: cy, bubbles: true }));
     });
-    // Middle-click behind the icons arrives as an event (Rust), in window device px.
-    await events.onMiddle(({ x, y }) => this.middle(x / dpr, y / dpr));
+    // A side-button press behind the icons arrives as an event (Rust), in window device px.
+    await events.onSummon(({ x, y }) => this.summon(x / dpr, y / dpr));
     await events.onMetrics((m) => {
       this.metrics = m;
       for (const a of this.areas) a.modules.metrics(m);
     });
     await events.onWeather((w) => this.onWeather(w));
+    await events.onNowPlaying((n) => {
+      this.nowPlaying = n;
+      for (const a of this.areas) a.modules.nowPlaying(n);
+    });
     // A change on any monitor (or this one) arrives here: follow it so monitors stay in step.
     await events.onConfig(() => void this.onConfig());
     const fresh = await api.ready();
@@ -217,6 +225,7 @@ class Wall {
     this.syncNeeds();
     this.applyRing();
     this.applyLook();
+    for (const a of this.areas) a.modules.dates(this.config.dates ?? {});
     for (const a of this.areas) a.pill.render();
     if (this.panel?.kind === "effects") (this.panel as OpenPanel & { lib?: EffectsLibrary }).lib?.render();
   }
@@ -280,6 +289,7 @@ class Wall {
     const needs = this.areas.map((a) => a.modules.needs());
     void api.setMetricsWanted(needs.some((n) => n.metrics));
     void api.setWeatherWanted(needs.some((n) => n.weather));
+    void api.setNowPlayingWanted(needs.some((n) => n.nowPlaying));
   }
 
   // ---------- areas ----------
@@ -297,12 +307,20 @@ class Wall {
       },
       lastMetrics: () => this.metrics,
       lastWeather: () => this.weather,
+      lastNowPlaying: () => this.nowPlaying,
+      dates: () => this.config.dates ?? {},
     });
-    modules.setLayout(this.config.modules[key] ?? defaultLayout(gridFor(rect.width, rect.height)));
+    const saved = this.config.modules[key];
+    const placed = modules.setLayout(saved ?? defaultLayout(gridFor(rect.width, rect.height)));
+    // An older save converted on load (see layout.ts → refit): keep the converted one.
+    if (saved && saved.some((m) => !m.fit)) {
+      this.config.modules[key] = structuredClone(placed);
+      void api.saveUi("modules", key, placed);
+    }
 
     const hint = document.createElement("div");
     hint.className = "hint";
-    hint.append(term("// no_media_loaded", "", "div"), term("middle-click anywhere to pick media", "", "div"));
+    hint.append(term("// no_media_loaded", "", "div"), term("press a side mouse button to pick media", "", "div"));
 
     const area = { key, rect, el, modules, hint, chip: null } as unknown as Area;
     area.pill = new Pill(el, {
@@ -315,21 +333,21 @@ class Wall {
     });
     el.append(hint);
 
-    // When the page itself gets the middle button (window in front, or Windows handed it the
+    // When the page itself gets a side button (window in front, or Windows handed it the
     // click directly), same thing as the forwarded event.
     el.addEventListener("mousedown", (e) => {
-      if (e.button === 1) this.middle(e.clientX, e.clientY);
+      if (SIDE_BUTTONS.includes(e.button)) this.summon(e.clientX, e.clientY);
     });
     this.areas.push(area);
   }
 
-  private lastMiddle = 0;
-  /** Middle-click (CSS px, window coordinates): show or hide the control card on that monitor. */
-  private middle(x: number, y: number) {
+  private lastSummon = 0;
+  /** Side mouse button (CSS px, window coordinates): open or close the carousel + card on that monitor. */
+  private summon(x: number, y: number) {
     // The same press can arrive both ways (DOM and forwarded): take it once.
     const now = performance.now();
-    if (now - this.lastMiddle < 250) return;
-    this.lastMiddle = now;
+    if (now - this.lastSummon < 250) return;
+    this.lastSummon = now;
     if (this.mixer) return;
     const r = (a: Area) => a.rect;
     const area = this.areas.find((a) => x >= r(a).x && x < r(a).x + r(a).width && y >= r(a).y && y < r(a).y + r(a).height) ?? this.areas[0];
@@ -514,10 +532,10 @@ class Wall {
       has: (id) => area.modules.has(id),
       toggle: (id) => area.modules.toggle(id),
       radius: () => this.moduleRadius(),
-      setRadius: (px) => {
+      setRadius: (px, save) => {
         this.config.look.radius = px;
         this.applyLook();
-        void api.saveUi("look", "radius", px);
+        if (save) void api.saveUi("look", "radius", px);
       },
       onDone: () => {
         area.pill.setSuppressed(false);

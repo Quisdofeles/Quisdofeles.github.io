@@ -10,6 +10,57 @@ import type { Preset } from "../render/effects/types";
 import { MODULES } from "../modules/registry";
 import { cmd, setTerm, term } from "./term";
 
+/**
+ * Makes a library's card row scroll (mouse wheel, or click <- / ->) and returns its cue:
+ * `// scroll <- [####........] ->`, hidden when every card fits. The row's edges fade where
+ * there are more cards past them.
+ */
+function scrollable(shelf: HTMLElement): HTMLElement {
+  const cue = document.createElement("div");
+  cue.className = "scroll-cue";
+  const by = (px: number) => shelf.scrollBy({ left: px, behavior: "smooth" });
+  const page = () => Math.max(200, shelf.clientWidth * 0.8);
+  const left = cmd("<-", (e) => (e.stopPropagation(), by(-page())));
+  const right = cmd("->", (e) => (e.stopPropagation(), by(page())));
+  // [....####........]: dots dim, the thumb (what's in view) brighter.
+  const track = document.createElement("span");
+  track.className = "t scroll-track";
+  const parts = ["[", "", "", "", "]"].map((text, i) => {
+    const p = document.createElement("span");
+    p.className = i === 2 ? "thumb" : "sym";
+    p.textContent = text;
+    track.append(p);
+    return p;
+  });
+  cue.append(term("// scroll", "lib-label"), left, track, right);
+  // Vertical wheel scrolls the row sideways.
+  shelf.addEventListener("wheel", (e) => {
+    e.stopPropagation();
+    by((e.deltaY || e.deltaX) > 0 ? 240 : -240);
+  });
+  const SLOTS = 16;
+  const update = () => {
+    const max = shelf.scrollWidth - shelf.clientWidth;
+    const over = max > 2;
+    const at = shelf.scrollLeft;
+    cue.style.visibility = over ? "" : "hidden";
+    shelf.classList.toggle("more-left", over && at > 2);
+    shelf.classList.toggle("more-right", over && at < max - 2);
+    left.disabled = !(over && at > 2);
+    right.disabled = !(over && at < max - 2);
+    const thumb = Math.max(2, Math.min(SLOTS, Math.round((SLOTS * shelf.clientWidth) / Math.max(1, shelf.scrollWidth))));
+    const pos = over ? Math.round((SLOTS - thumb) * (at / max)) : 0;
+    parts[1].textContent = ".".repeat(pos);
+    parts[2].textContent = "#".repeat(thumb);
+    parts[3].textContent = ".".repeat(SLOTS - thumb - pos);
+  };
+  shelf.addEventListener("scroll", update, { passive: true });
+  new ResizeObserver(update).observe(shelf);
+  new MutationObserver(update).observe(shelf, { childList: true });
+  requestAnimationFrame(update);
+  return cue;
+}
+
 
 export interface EffectsLibraryHost {
   presets(): Preset[];
@@ -42,7 +93,7 @@ export class EffectsLibrary {
   constructor(root: HTMLElement, private host: EffectsLibraryHost, private mediaKey: string) {
     this.catcher.className = "catcher";
     this.catcher.addEventListener("click", () => this.close());
-    this.catcher.addEventListener("mousedown", (e) => e.button === 1 && this.close());
+    this.catcher.addEventListener("mousedown", (e) => (e.button === 3 || e.button === 4) && this.close());
     this.panel.className = "library glass";
     this.panel.addEventListener("click", (e) => e.stopPropagation());
     this.panel.addEventListener("mousedown", (e) => e.stopPropagation());
@@ -61,12 +112,10 @@ export class EffectsLibrary {
     head.append(title, actions);
 
     this.shelf.className = "shelf";
-    // Vertical wheel scrolls the row sideways.
-    this.shelf.addEventListener("wheel", (e) => {
-      e.stopPropagation();
-      this.shelf.scrollBy({ left: (e.deltaY || e.deltaX) > 0 ? 200 : -200, behavior: "smooth" });
-    });
-    this.panel.append(head, this.shelf);
+    const foot = document.createElement("div");
+    foot.className = "lib-row";
+    foot.append(scrollable(this.shelf));
+    this.panel.append(head, this.shelf, foot);
     root.append(this.catcher, this.panel);
     this.render();
   }
@@ -165,14 +214,15 @@ export class EffectsLibrary {
   }
 }
 
-/** Corner radius steps for module cards (CSS px). */
-export const RADII = [0, 6, 12, 22, 32];
+/** Module card corner radius range (CSS px). */
+const RADIUS_MAX = 40;
 
 export interface ModulesLibraryHost {
   has(id: string): boolean;
   toggle(id: string): void;
   radius(): number;
-  setRadius(px: number): void;
+  /** Applies live; `save` when the slider is let go. */
+  setRadius(px: number, save: boolean): void;
   onDone(): void;
 }
 
@@ -180,6 +230,8 @@ export class ModulesLibrary {
   private panel = document.createElement("section");
   private shelf = document.createElement("div");
   private radii = document.createElement("div");
+  private radius = document.createElement("input");
+  private radiusVal = term("");
   private closed = false;
 
   constructor(root: HTMLElement, private host: ModulesLibraryHost) {
@@ -190,28 +242,40 @@ export class ModulesLibrary {
     head.className = "head";
     const title = document.createElement("div");
     title.style.cssText = "display:flex;gap:10px";
-    title.append(term("// modules.library"), term("[drag to move | _| to resize]"));
+    title.append(term("// modules.library"), term("[drag to move | corner to resize]"));
     head.append(title, cmd("> done", () => this.close(), "on"));
     this.shelf.className = "shelf";
+    // Corner radius: a slider (live on the cards, saved when let go).
     this.radii.className = "lib-row";
+    this.radius.type = "range";
+    this.radius.className = "range lib-range";
+    this.radius.min = "0";
+    this.radius.max = String(RADIUS_MAX);
+    this.radius.step = "1";
+    this.radius.value = String(this.host.radius());
+    this.radius.addEventListener("input", () => this.setRadius(false));
+    this.radius.addEventListener("change", () => this.setRadius(true));
+    this.radiusVal.classList.add("lib-val");
+    this.radii.append(term("// corner_radius", "lib-label"), this.radius, this.radiusVal, scrollable(this.shelf));
+    this.showRadius();
     this.panel.append(head, this.shelf, this.radii);
     root.append(this.panel);
     this.render();
   }
 
+  private setRadius(save: boolean) {
+    this.host.setRadius(Number(this.radius.value), save);
+    this.showRadius();
+  }
+
+  private showRadius() {
+    const px = Number(this.radius.value);
+    this.radius.style.setProperty("--p", `${(px / RADIUS_MAX) * 100}%`);
+    setTerm(this.radiusVal, `[${px}px]`);
+  }
+
   render() {
     if (this.closed) return;
-    this.radii.innerHTML = "";
-    this.radii.append(term("// corner_radius", "lib-label"));
-    const r = this.host.radius();
-    for (const px of RADII) {
-      const b = cmd(r === px ? `[${px}]` : String(px), (e) => {
-        e.stopPropagation();
-        this.host.setRadius(px);
-        this.render();
-      }, r === px ? "on" : "");
-      this.radii.append(b);
-    }
     this.shelf.innerHTML = "";
     for (const m of MODULES) {
       const on = this.host.has(m.id);

@@ -5,7 +5,7 @@
 // button to this page (see src-tauri/src/input.rs → edit hook) and keeps sending moves until
 // the button is released, wherever the cursor goes. Windows doesn't count that button as held
 // (the hook swallowed it), so a drag ends ONLY on mouseup, never on `buttons === 0`.
-import type { Metrics, PlacedModule, Weather } from "../bridge";
+import type { Metrics, NowPlaying, PlacedModule, Weather } from "../bridge";
 import { el } from "./dom";
 import { boxOf, fits, gridFor, nearestFree, pixelRect, scaledSize, settle, type Box, type Grid } from "./layout";
 import { findModule } from "./registry";
@@ -23,6 +23,9 @@ export interface ModuleHost {
   save(layout: PlacedModule[]): void;
   lastMetrics(): Metrics | null;
   lastWeather(): Weather | null;
+  lastNowPlaying(): NowPlaying | null;
+  /** The user's own calendar dates from settings. */
+  dates(): Record<string, string>;
 }
 
 /** Base text size of a module at its default size; everything inside is sized in em. */
@@ -66,7 +69,11 @@ export class ModuleLayer {
   /** What the modules on screen need from Rust. */
   needs() {
     const defs = this.layout.map((m) => findModule(m.id)).filter((d): d is ModuleDef => !!d);
-    return { metrics: defs.some((d) => d.needs?.metrics), weather: defs.some((d) => d.needs?.weather) };
+    return {
+      metrics: defs.some((d) => d.needs?.metrics),
+      weather: defs.some((d) => d.needs?.weather),
+      nowPlaying: defs.some((d) => d.needs?.nowPlaying),
+    };
   }
 
   /** Show a layout (saved, default or changed elsewhere). Returns the layout as placed. */
@@ -103,9 +110,9 @@ export class ModuleLayer {
       e.stopPropagation();
       this.toggle(def.id);
     });
-    // An ASCII corner, bottom right: drag it to resize.
-    const handle = el("div", "resize t");
-    setTerm(handle, "_|");
+    // A corner, bottom right (two equal arms, drawn in CSS): drag it to resize.
+    const handle = el("div", "resize");
+    handle.append(el("span", "corner"));
     handle.title = "drag to resize";
     handle.addEventListener("mousedown", (e) => this.onDown(e, def.id, "resize"));
     box.append(remove, handle);
@@ -117,6 +124,9 @@ export class ModuleLayer {
     const wx = this.host.lastWeather();
     if (met) inst.metrics?.(met);
     if (wx) inst.weather?.(wx);
+    const np = this.host.lastNowPlaying();
+    if (np) inst.nowPlaying?.(np);
+    inst.dates?.(this.host.dates());
     return live;
   }
 
@@ -142,7 +152,7 @@ export class ModuleLayer {
       if (!def) return;
       const spot = nearestFree(this.grid, this.layout, def.w, def.h, Math.round((this.grid.cols - def.w) / 2), Math.round((this.grid.rows - def.h) / 3));
       if (!spot) return; // no room anywhere
-      this.layout = [...this.layout, { id, ...spot }];
+      this.layout = [...this.layout, { id, ...spot, fit: 1 }];
     }
     this.setLayout(this.layout);
     this.host.save(this.layout);
@@ -167,6 +177,14 @@ export class ModuleLayer {
 
   weather(w: Weather) {
     for (const l of this.live.values()) l.inst.weather?.(w);
+  }
+
+  nowPlaying(n: NowPlaying) {
+    for (const l of this.live.values()) l.inst.nowPlaying?.(n);
+  }
+
+  dates(d: Record<string, string>) {
+    for (const l of this.live.values()) l.inst.dates?.(d);
   }
 
   // ---------- move / resize ----------

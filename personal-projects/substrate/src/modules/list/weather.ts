@@ -1,10 +1,14 @@
 // Weather:
-//   > outside_temp              @shiremanstown_
-//   34°f                         ~ partly_cloudy
-//                               hi:38° | lo:27°
+//   > weather                       @shiremanstown_
+//                                    ~ partly_cloudy
+//                                    hi:42° | lo:27°
+//   32 °f                        feels:26° | hum:71%
+//                               wind:8mph | rain:10%
+//                                sun:07:21-16:38
+//   fri 44/30          sat 41/28          sun 38/25
 import type { Weather } from "../../bridge";
 import { setTerm, term } from "../../ui/term";
-import { el, handle, setText } from "../dom";
+import { deg, el, handle, setText } from "../dom";
 import type { ModuleDef } from "../types";
 
 /** WMO weather codes (Open-Meteo) as snake_case words. */
@@ -26,38 +30,59 @@ export function condition(code: number): string {
   return "unknown";
 }
 
-const deg = (n: number | null | undefined) => (n === null || n === undefined || Number.isNaN(n) ? "--" : `${Math.round(n)}°`);
+const num = (n: number | null | undefined, unit = "") => (n === null || n === undefined || Number.isNaN(n) ? "--" : `${Math.round(n)}${unit}`);
 
 const weather: ModuleDef = {
   id: "weather",
   name: "weather",
   order: 40,
-  w: 22,
-  h: 7,
+  w: 15,
+  h: 9,
   card: true,
   needs: { weather: true },
   mount(host) {
-    host.classList.add("mod-pair", "mod-weather");
+    host.classList.add("mod-weather");
     const city = term(handle("locating"));
-    const top = el("div", "row");
-    top.append(term("> outside_temp"), city);
+    const head = el("div", "row");
+    head.append(term("> weather"), city);
 
-    const num = el("span", "display big", "--");
+    const temp = el("span", "display big", "--");
     const left = el("div", "val");
-    left.append(num, term("°f", "unit"));
-    const sky = term("~ --");
+    left.append(temp, term("°f"));
+    const sky = term("~ --", "hi-word");
     const range = term("hi:--° | lo:--°");
+    const feel = term("feels:--° | hum:--%");
+    const wind = term("wind:--mph | rain:--%");
     const right = el("div", "side");
-    right.append(sky, range);
-    const bottom = el("div", "bottom");
-    bottom.append(left, right);
-    host.append(top, bottom);
+    const sun = term("sun:--");
+    right.append(sky, range, feel, wind, sun);
+    const hero = el("div", "hero");
+    hero.append(left, right);
+
+    // The next three days, spread across the bottom.
+    const days = Array.from({ length: 3 }, () => term("--- --/--"));
+    const foot = el("div", "row foot");
+    foot.append(...days);
+    host.append(head, hero, foot);
+
     return {
       weather(w: Weather) {
-        setText(num, Number.isNaN(w.temp) ? "--" : String(Math.round(w.temp)));
+        const t = num(w.temp);
+        setText(temp, t);
+        // Three characters (100, -12) would need a wider card: shrink them to fit this one.
+        temp.style.fontSize = t.length > 2 ? "3.9em" : "";
         setTerm(city, handle(w.city));
         setTerm(sky, `~ ${condition(w.code)}`);
         setTerm(range, `hi:${deg(w.hi)} | lo:${deg(w.lo)}`);
+        setTerm(feel, `feels:${deg(w.feels)} | hum:${num(w.humidity, "%")}`);
+        setTerm(wind, `wind:${num(w.wind)}mph | rain:${num(w.rain, "%")}`);
+        setTerm(sun, w.sunrise && w.sunset ? `sun:${w.sunrise}-${w.sunset}` : "sun:--");
+        const dayName = (iso: string) => new Date(`${iso}T12:00`).toLocaleDateString("en-US", { weekday: "short" }).toLowerCase();
+        const next = w.days ?? [];
+        days.forEach((t, i) => {
+          const d = next[i];
+          setTerm(t, d ? `${dayName(d.date)} ${num(d.hi)}/${num(d.lo)}` : "");
+        });
       },
     };
   },

@@ -45,6 +45,25 @@ export interface Metrics {
   cpuTempStatus: "on" | "off" | "starting";
   /** Internal drives, e.g. C: and D:. */
   drives: { name: string; usedGb: number; totalGb: number }[];
+  /** Seconds since Windows started. */
+  uptimeSecs: number;
+  /** Network throughput over the last second, bytes/s. */
+  net?: { downBps: number; upBps: number; kind: "ethernet" | "wifi" | "net" };
+}
+
+/** What Windows' media controls report (the now_playing module). */
+export interface NowPlaying {
+  active: boolean;
+  title: string;
+  artist: string;
+  app: string;
+  /** For a browser: the site playing ("youtube", "twitch", ...), else "". */
+  site: string;
+  playing: boolean;
+  /** Seconds into the track when sent. */
+  position: number;
+  /** Seconds; 0 = unknown. */
+  duration: number;
 }
 
 export type FitMode = "fill" | "fit" | "stretch";
@@ -68,6 +87,8 @@ export interface PlacedModule {
   /** Size in grid units, if the user resized it (else the module's default size). */
   w?: number;
   h?: number;
+  /** Set once the layout uses the content-fitted sizes (v0.7); older saves are converted. */
+  fit?: 1;
 }
 
 export interface Weather {
@@ -78,6 +99,18 @@ export interface Weather {
   isDay: boolean;
   city: string;
   source: "windows" | "ip";
+  feels: number | null;
+  humidity: number | null;
+  wind: number | null;
+  /** Today's rain chance, %. */
+  rain: number | null;
+  /** Local "HH:MM", 24 h. */
+  sunrise: string;
+  sunset: string;
+  /** The next hours, starting with the current one (local hour 0–23). */
+  hours: { hour: number; temp: number | null; code: number }[];
+  /** The next days, starting tomorrow ("YYYY-MM-DD"). */
+  days: { date: string; hi: number | null; lo: number | null; code: number }[];
 }
 
 export interface UiConfig {
@@ -92,6 +125,9 @@ export interface UiConfig {
   ring: boolean;
   /** Look of the modules, shared by every monitor. radius: card corner radius in CSS px. */
   look: { radius?: number };
+  /** The user's own dates for the calendar, "MM-DD" → name (e.g. "01-27": "birthday"). Kept
+   *  only in the settings file, never in the code (the repo is public). */
+  dates?: Record<string, string>;
 }
 
 export const fileUrl = (path: string) => convertFileSrc(path);
@@ -112,10 +148,11 @@ export const api = {
       flags: c?.flags ?? {},
       ring: c?.ring === true,
       look: c?.look ?? {},
+      dates: c?.dates ?? {},
     };
   },
   /** Save one entry of a section (null deletes it). Every window hears substrate:config. */
-  saveUi: (section: "presets" | "modules" | "flags" | "look", key: string, value: unknown) =>
+  saveUi: (section: "presets" | "modules" | "flags" | "look" | "dates", key: string, value: unknown) =>
     invoke("save_ui_config", { section, key, value: value ?? null }),
   saveView: (key: string, value: ViewConfig) => invoke("save_ui_config", { section: "monitors", key, value }),
   saveFit: (media: string, fit: FitMode) => invoke("save_ui_config", { section: "fit", key: media, value: fit }),
@@ -127,6 +164,8 @@ export const api = {
   setEditMode: (on: boolean) => invoke("set_edit_mode", { on }),
   setWeatherWanted: (wanted: boolean) => invoke("set_weather_wanted", { wanted }),
   getWeather: () => invoke<Weather | null>("get_weather"),
+  setNowPlayingWanted: (wanted: boolean) => invoke("set_now_playing_wanted", { wanted }),
+  mediaControl: (action: "toggle" | "next" | "prev") => invoke<boolean>("media_control", { action }),
   /** Move a media file to the Recycle Bin. */
   deleteMedia: (id: string) => invoke<boolean>("delete_media", { id }),
   setMetricsWanted: (wanted: boolean) => invoke("set_metrics_wanted", { wanted }),
@@ -145,10 +184,11 @@ export const events = {
     getCurrentWebviewWindow().listen<{ x: number; y: number; delta: number }>("substrate:wheel", (e) => cb(e.payload)),
   onFront: (cb: (front: boolean) => void) =>
     getCurrentWebviewWindow().listen<boolean>("substrate:front", (e) => cb(e.payload)),
-  /** Middle-click on the bare desktop, forwarded by the app (physical px in this window). */
-  onMiddle: (cb: (p: { x: number; y: number }) => void) =>
-    getCurrentWebviewWindow().listen<{ x: number; y: number }>("substrate:middle", (e) => cb(e.payload)),
+  /** A side mouse button (back / forward) on the bare desktop, forwarded by the app (physical px in this window). */
+  onSummon: (cb: (p: { x: number; y: number }) => void) =>
+    getCurrentWebviewWindow().listen<{ x: number; y: number }>("substrate:summon", (e) => cb(e.payload)),
   onWeather: (cb: (w: Weather) => void) => listen<Weather>("substrate:weather", (e) => cb(e.payload)),
+  onNowPlaying: (cb: (n: NowPlaying) => void) => listen<NowPlaying>("substrate:now_playing", (e) => cb(e.payload)),
   onMetrics: (cb: (m: Metrics) => void) => listen<Metrics>("substrate:metrics", (e) => cb(e.payload)),
   onConfig: (cb: () => void) => listen("substrate:config", () => cb()),
 };

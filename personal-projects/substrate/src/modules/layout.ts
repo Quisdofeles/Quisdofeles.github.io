@@ -116,11 +116,73 @@ export function nearestFree(g: Grid, layout: PlacedModule[], w: number, h: numbe
 export function defaultLayout(g: Grid): PlacedModule[] {
   const want: PlacedModule[] = [
     { id: "wordmark", x: 0, y: 0 },
-    { id: "datetime", x: g.cols - 20, y: 0 },
-    { id: "weather", x: g.cols - 20, y: 7 },
-    { id: "system", x: 0, y: g.rows - 11 },
+    { id: "datetime", x: g.cols - size("datetime").w, y: 0 },
+    { id: "weather", x: g.cols - size("weather").w, y: size("datetime").h },
+    { id: "system", x: 0, y: g.rows - size("system").h },
   ];
-  return settle(g, want);
+  return settle(g, want.map((m) => ({ ...m, fit: 1 as const })));
+}
+
+const size = (id: string) => findModule(id)!;
+
+/** Default sizes before v0.7, when every module card was sized alike, not to its content. */
+const OLD_SIZES: Record<string, { w: number; h: number }> = {
+  wordmark: { w: 12, h: 4 },
+  datetime: { w: 22, h: 7 },
+  weather: { w: 22, h: 7 },
+  system: { w: 17, h: 11 },
+};
+
+/**
+ * v0.7 sized every module to its content. A layout saved before that is converted once: each
+ * module keeps its scale and the corner it's nearest to (a module flush with the right edge
+ * stays flush), and modules that were stacked edge to edge stay touching.
+ */
+function refit(g: Grid, layout: PlacedModule[]): PlacedModule[] {
+  if (layout.every((m) => m.fit)) return layout;
+  type Item = { m: PlacedModule; old: Box; now: Box; right: boolean; bottom: boolean };
+  const items: Item[] = [];
+  for (const m of layout) {
+    const d = findModule(m.id);
+    if (!d || m.fit) {
+      if (d) items.push({ m, old: boxOf(m)!, now: boxOf(m)!, right: false, bottom: false });
+      continue;
+    }
+    const was = OLD_SIZES[m.id] ?? { w: d.w, h: d.h };
+    const old = { x: m.x, y: m.y, w: m.w ?? was.w, h: m.h ?? was.h };
+    const custom = m.w !== undefined || m.h !== undefined;
+    const { w, h } = custom ? scaledSize(m.id, old.w / was.w) : { w: d.w, h: d.h };
+    const right = old.x + old.w / 2 > g.cols / 2;
+    const bottom = old.y + old.h / 2 > g.rows / 2;
+    const now = { x: right ? old.x + old.w - w : old.x, y: bottom ? old.y + old.h - h : old.y, w, h };
+    items.push({ m, old, now, right, bottom });
+  }
+  const spans = (a: number, al: number, b: number, bl: number) => a < b + bl && b < a + al;
+  // Keep stacks touching, working outward from the anchored edge.
+  const byY = [...items].sort((a, b) => (a.bottom ? -(a.old.y + a.old.h) : a.old.y) - (b.bottom ? -(b.old.y + b.old.h) : b.old.y));
+  for (const it of byY) {
+    if (it.m.fit) continue;
+    for (const o of items) {
+      if (o === it || !spans(it.old.x, it.old.w, o.old.x, o.old.w)) continue;
+      if (!it.bottom && o.old.y + o.old.h === it.old.y) it.now.y = o.now.y + o.now.h;
+      if (it.bottom && it.old.y + it.old.h === o.old.y) it.now.y = o.now.y - it.now.h;
+    }
+  }
+  const byX = [...items].sort((a, b) => (a.right ? -(a.old.x + a.old.w) : a.old.x) - (b.right ? -(b.old.x + b.old.w) : b.old.x));
+  for (const it of byX) {
+    if (it.m.fit) continue;
+    for (const o of items) {
+      if (o === it || !spans(it.old.y, it.old.h, o.old.y, o.old.h)) continue;
+      if (!it.right && o.old.x + o.old.w === it.old.x) it.now.x = o.now.x + o.now.w;
+      if (it.right && it.old.x + it.old.w === o.old.x) it.now.x = o.now.x - it.now.w;
+    }
+  }
+  return items.map(({ m, now }) => {
+    const d = findModule(m.id)!;
+    const out: PlacedModule = { id: m.id, x: now.x, y: now.y, fit: 1 };
+    if (now.w !== d.w || now.h !== d.h) Object.assign(out, { w: now.w, h: now.h });
+    return out;
+  });
 }
 
 /** Before v0.6 date and clock were two modules: they became one, "datetime", where the clock was. */
@@ -144,7 +206,7 @@ function migrate(layout: PlacedModule[]): PlacedModule[] {
  */
 export function settle(g: Grid, layout: PlacedModule[]): PlacedModule[] {
   const out: PlacedModule[] = [];
-  for (const m of migrate(layout)) {
+  for (const m of refit(g, migrate(layout))) {
     const d = findModule(m.id);
     if (!d || out.some((o) => o.id === m.id)) continue;
     // Sizes keep the module's shape (older saves may have a stretched w/h: use its width).
@@ -160,7 +222,7 @@ export function settle(g: Grid, layout: PlacedModule[]): PlacedModule[] {
       spot = nearestFree(g, out, w, h, x, y);
     }
     if (!spot) continue;
-    const placed: PlacedModule = { id: m.id, ...spot };
+    const placed: PlacedModule = { id: m.id, ...spot, fit: 1 };
     if (w !== d.w || h !== d.h) Object.assign(placed, { w, h });
     out.push(placed);
   }

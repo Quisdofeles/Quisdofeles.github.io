@@ -3,7 +3,7 @@
 //
 // Scroll or click a side card to spin. Click the centre card to apply. Click empty space to close.
 // Under the centre card: ./delete (asks once: > confirm_delete) removes the file to the Recycle Bin.
-// Fit lives on the control card (middle-click), not here.
+// Fit lives on the control card (opened with it), not here.
 import { api, fileUrl, mediaUrl, type MediaItem } from "../bridge";
 import { makeThumb, subtitle } from "../media/library";
 import type { Rect } from "../modules/layout";

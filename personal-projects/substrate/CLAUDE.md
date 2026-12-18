@@ -21,6 +21,13 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   `hi:38° | lo:27°`, `// system.monitor [live]`.
 - **Commands.** Buttons read like commands: `./effects`; the active/open one reads `> effects`.
   Option chips show the chosen one in brackets: `[classic]`. Toggles: `[x] invert` / `[ ] invert`.
+  Every command button underlines on hover, app-wide (`.cmd:hover` in styles.css; user asked).
+- **Thuast digits slant up to 0.22em past their width** (measured), and are proportional ("1"
+  is narrow): every `.module .display` has 0.22em right padding (not when nothing follows it),
+  and a card must fit its WIDEST value, not today's: date_time fits 12:33 and MAR 23, weather
+  shrinks 3-character temps (100, -12). The clock's [pm] overlapped twice before this.
+- **Library rows scroll**: `libraries.ts → scrollable` gives wheel + `<-` `->` clicks, a
+  `// scroll <- [..####....] ->` cue (hidden when everything fits) and faded edges.
 - **Smoky glass** (`.glass` in styles.css) on every card and panel:
   - background `rgba(12,12,14,.46)`, `backdrop-filter: blur(var(--glass-blur)) saturate(140%)`
   - `--glass-blur` = 0.45 × the ASCII cell width in CSS px when an ASCII layer is on
@@ -37,23 +44,27 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - **Click-only everywhere, except the effect mixer.** The mixer is the only place typing is
   allowed: opening it brings that monitor's wallpaper window in front of all apps
   (`api.setFront(true)` → `Command::SetFront`), closing sends it back behind the icons.
-- Middle-click opens the media carousel AND the control card under it (no hover reveal, no
-  ./media button: the user removed both). Middle-click again closes everything; closing the
-  carousel hides the card too.
+- A side mouse button (back or forward) opens the media carousel AND the control card under
+  it (no hover reveal, no ./media button: the user removed both). Press again to close
+  everything; closing the carousel hides the card too. NOT middle-click: the user's middle
+  button often never reached raw input, so they chose the side buttons in v0.6.
 - Control card (`src/ui/pill.ts`), bottom centre. Two labelled rows, labels a step dimmer than
   the commands: `// configure  ./effects ./modules` and `// display  [fill] fit stretch`
   (fit of the current media; row hidden with no media). Hidden while in module edit mode (the
   library takes the bottom). No transition button (parked).
-- Middle-click reaches the page as a `substrate:middle` event from Rust (a posted
-  WM_MBUTTON message gets dropped by Chromium while the window isn't active), plus the DOM
-  mousedown when the page gets it directly; `main.ts → middle` takes one press once.
-  Raw input stays registered while paused, so it works with a fullscreen app on the other monitor.
+- A side-button press reaches the page as a `substrate:summon` event from Rust (never posted:
+  Chromium would navigate back/forward; the page also preventDefaults buttons 3/4), plus the
+  DOM mousedown when the page gets it directly; `main.ts → summon` takes one press once.
+  No pointer move is posted with it. Raw input stays registered while paused, so it works with
+  a fullscreen app on the other monitor. Forwarded button state uses GetAsyncKeyState (the
+  input thread's own key state is stale).
 - Media switcher (coverflow): behaviour unchanged since v0.3; only restyled. Under the centre
   card: `./delete` → `> confirm_delete` / `./keep` (file goes to the Recycle Bin,
   `media.rs → delete_media`). Thumbnails are 1280px wide (cache key suffix `-hd`).
 - Module edit mode: the wallpaper dims (`.edit-dim`); the grid snaps but is NOT drawn (user
-  asked). Drag modules (no overlap), drag the ASCII `_|` corner to resize, `[x]` removes,
-  `// corner_radius 0 6 12 [22] 32` in the library sets every module card's radius
+  asked). Drag modules (no overlap), drag the bottom-right corner (a CSS-drawn L with equal
+  arms; user disliked `_|`) to resize, `[x]` removes, the `// corner_radius` slider (0–40px,
+  live, saved on release) in the library sets every module card's radius
   (`ui.look.radius` → `--mod-radius`), `> done` exits. A drag ends only on mouseup (the hooked
   button never shows in `buttons`/key state, so don't poll it). Drag works behind the icons because Rust installs a low-level mouse hook
   only while editing (`src-tauri/src/input.rs`), handing the left button to the page instead
@@ -87,13 +98,41 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   every gap is 16px, including module-to-screen-edge (the user wants even corners). Saved as `w`/`h` on the placed module only when not the default.
   Content scales with the box: module CSS is in em; `host.ts → place` sets font-size to
   13px × min(w/def.w, h/def.h). Module cards are `.mod-card.glass` (not `.card`: that's the switcher's).
+- **Each module's default size fits its content: no empty space, and the sizes do NOT match
+  each other** (user was firm). Measure with the dev build (card height:auto / width:max-content
+  at 13px) and pick the smallest grid size that fits; use fixed gaps (padding) plus
+  `margin-top:auto` so slack under one cell goes in one place. Layouts saved before v0.7 are
+  converted once (`layout.ts → refit`, `fit: 1` on converted entries): same scale, same
+  nearest corner, stacks kept touching. Changing a default size later needs the same care.
 - Adding a module = one file in `list/` default-exporting a `ModuleDef`.
-- Starters: wordmark 12×4 (glass card + `// v<version>`), date_time 22×7, weather 22×7,
-  system_monitor 17×11. date_time and weather share one shape (`.mod-pair`): label row on top
-  (`> local_time  // thursday`, `> outside_temp  @city_`), big value + small unit bottom left
-  (`10:25 [pm]`, `32 °f`), details bottom right. The old date and clock modules were merged
-  into date_time in v0.6 (`layout.ts → migrate`).
-- Metrics and weather are only fetched while a module needs them and the wallpaper runs.
+- Modules (one file each in `list/`, grid size w×h):
+  - wordmark 12×4: `SUBSTRATE:.` + `// v<version>`.
+  - date_time 22×8 (id `datetime`; old date + clock merged into it, `layout.ts → migrate`):
+    time + [pm] + seconds on the same bottom line as weekday + date, the day as a bar,
+    day/week/quarter, utc offset.
+  - weather 15×9: temp left; condition, hi/lo, feels/humidity, wind/rain, sunrise/sunset right;
+    next 3 days spread along the bottom. No graph or hourly columns (user wanted it simple).
+    City lives here (`@city_`).
+  - diagnostics 18×12 (id stays `system` so layouts keep it): cpu, gpu, ram, vram, disk_c,
+    each with an ASCII bar (no graphs: user asked), uptime, free space on C:. Storage reads in TB.
+  - now_playing 20×7: Windows media controls (`nowplaying.rs`, GSMTC) + ./prev ./pause ./next.
+    Shows the logo of the site (browser tab, from window titles) or app, white, from
+    `simple-icons` (`modules/logos.ts`).
+  - calendar 11×13: always 6 weeks, other months' days faint. Major US holidays get a dot
+    (computed per year, Easter included); the user's own dates (`ui.dates`, "MM-DD" → name, e.g.
+    their birthday) get a ring. They live ONLY in the settings file: the repo is public, never
+    put personal dates in code. The foot names the next one: `// christmas_in_8d`.
+  - focus_timer 14×8: click-only timer, lengths 1 5 10 15 [30] minutes (user's choice).
+  - network 14×7 (down/up from `metrics.rs → net_totals`, physical adapters only).
+  - Starter layout: wordmark, date_time, weather, diagnostics (`layout.ts → defaultLayout`).
+- **Every progress bar is ASCII** (user asked): `dom.ts → Bar`, `[█ █ █ ▓ ░ ░ ░]`. Full blocks
+  for the fill, a shaded cell where it ends, dim light shade for the rest, cells a little apart
+  so they read as characters. Blocks are Consolas (Share Tech Mono has none); the bar sizes its
+  cell count to its width. Never add a plain CSS fill bar.
+- Module pieces (`modules/dom.ts`): Bar (the ASCII bar), Spark (live SVG graph, network only),
+  duration, clock.
+  Shared CSS: `.hero` (big value left, details right), `.val`, `.side`, `.foot`.
+- Metrics, weather and now-playing are only fetched while a module needs them and the wallpaper runs.
 - Weather (`src-tauri/src/weather.rs`): Windows location → else IP location (BigDataCloud
   keyless client endpoint, also gives the city name) → Open-Meteo, °F, every 15 min.
 

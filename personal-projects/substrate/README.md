@@ -4,10 +4,10 @@ A live wallpaper for Windows, built with Tauri 2. It sits behind the desktop ico
 
 ## Using it
 
-- Middle-click the wallpaper: the media carousel opens, with the control card under it. **// configure** has **./effects ./modules**; **// display** sets the current media to **fill**, **fit** or **stretch** (stretch spans all monitors). Middle-click again to close.
+- Press a side mouse button (back or forward) over the wallpaper: the media carousel opens, with the control card under it. **// configure** has **./effects ./modules**; **// display** sets the current media to **fill**, **fit** or **stretch** (stretch spans all monitors). Press it again to close.
 - In the carousel: Scroll or click side cards to browse, click the centre card to apply. **./delete** under it sends that file to the Recycle Bin (asks once). **+ add_media** copies files into `%USERPROFILE%\Substrate`.
 - **./effects** opens the effect library: click a preset to apply it to every monitor. **+ new** / **./edit** open the mixer: the wallpaper comes in front of your apps so you can type, and every change shows live. A preset is a stack of layers (ascii, pixelate, led_matrix, dither, scanlines_crt, grain, bloom_glow, chromatic_aberration, color, vignette), each with opacity and a blend mode.
-- **./modules** dims the wallpaper and shows the module library on that monitor: add or remove modules (wordmark, date_time, weather, system monitor), drag them where you like, drag a module's `_|` corner to resize it (it keeps its shape), and pick the cards' corner radius. Each monitor keeps its own layout.
+- **./modules** dims the wallpaper and shows the module library on that monitor: add or remove modules (wordmark, date_time, weather, diagnostics, now_playing, calendar with holidays, focus_timer, network), drag them where you like, drag a module's bottom-right corner to resize it (it keeps its shape), and set the cards' corner radius with a slider. The library row scrolls with the wheel or its <- -> arrows. Each module is sized to its content. Each monitor keeps its own layout.
 - **Ctrl+Alt+Space** brings the wallpaper in front of all windows; press it again to send it back.
 - Weather uses Windows location (or an approximate IP location if that's off) and Open-Meteo. CPU temperature asks for admin once (PawnIO driver + a silent helper task).
 - When a game or other app is fullscreen, the wallpaper pauses. The tray menu has the pause options, the light ring setting, the media folder, Start with Windows, and updates.
