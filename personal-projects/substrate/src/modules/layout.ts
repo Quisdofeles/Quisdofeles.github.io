@@ -1,11 +1,11 @@
 // The module grid: geometry, default layout, sizes, snapping and overlap rules.
 //
-// A monitor's work area is divided into GRID.unit-px cells, centred (leftover pixels split
-// evenly at the edges). A module occupies whole cells and is drawn GRID.gutter/2 inside them,
-// so neighbouring modules are always exactly one gutter apart.
+// A monitor's work area is divided into cells of about GRID.unit px, stretched a little so
+// they fill it exactly. Modules are one gutter apart and a module in a corner is one gutter
+// from both screen edges: every gap on screen is the same GRID.gutter.
 //
-// Each module has a default size; the user can resize it (any aspect) between half and twice
-// that size, and its contents scale with it (see host.ts → scaleOf).
+// Each module has a default size; the user can scale it between half and twice that size,
+// keeping its shape (aspect ratio), and its contents scale with it (see host.ts → place).
 import type { PlacedModule } from "../bridge";
 import { findModule } from "./registry";
 
@@ -23,9 +23,9 @@ export interface Rect {
 export interface Grid {
   cols: number;
   rows: number;
-  /** Pixel offset of cell (0,0). */
-  ox: number;
-  oy: number;
+  /** Cell size in CSS px (about GRID.unit; differs per axis so the cells fill the area). */
+  ux: number;
+  uy: number;
 }
 
 export interface Box {
@@ -36,19 +36,23 @@ export interface Box {
 }
 
 export function gridFor(width: number, height: number): Grid {
-  const cols = Math.floor(width / GRID.unit);
-  const rows = Math.floor(height / GRID.unit);
-  return { cols, rows, ox: Math.floor((width - cols * GRID.unit) / 2), oy: Math.floor((height - rows * GRID.unit) / 2) };
+  // n cells span the area minus one gutter at each edge, plus the gutter the last module
+  // doesn't draw: modules at both edges then sit exactly one gutter in.
+  const spanX = width - GRID.gutter;
+  const spanY = height - GRID.gutter;
+  const cols = Math.max(1, Math.round(spanX / GRID.unit));
+  const rows = Math.max(1, Math.round(spanY / GRID.unit));
+  return { cols, rows, ux: spanX / cols, uy: spanY / rows };
 }
 
 /** Where a box is drawn, in CSS px within the area. */
 export function pixelRect(g: Grid, b: Box): Rect {
-  const half = GRID.gutter / 2;
+  const e = GRID.gutter;
   return {
-    x: g.ox + b.x * GRID.unit + half,
-    y: g.oy + b.y * GRID.unit + half,
-    width: b.w * GRID.unit - GRID.gutter,
-    height: b.h * GRID.unit - GRID.gutter,
+    x: e + b.x * g.ux,
+    y: e + b.y * g.uy,
+    width: b.w * g.ux - GRID.gutter,
+    height: b.h * g.uy - GRID.gutter,
   };
 }
 
@@ -56,6 +60,17 @@ export function pixelRect(g: Grid, b: Box): Rect {
 export function boxOf(m: PlacedModule): Box | null {
   const d = findModule(m.id);
   return d ? { x: m.x, y: m.y, w: m.w ?? d.w, h: m.h ?? d.h } : null;
+}
+
+/** A module's size at a scale of its default (clamped to SIZE_LIMITS), same shape. */
+export function scaledSize(id: string, scale: number): { w: number; h: number } {
+  const d = findModule(id)!;
+  const s = Math.max(SIZE_LIMITS.min, Math.min(SIZE_LIMITS.max, scale));
+  const r = sizeRange(id);
+  return {
+    w: Math.max(r.minW, Math.min(r.maxW, Math.round(d.w * s))),
+    h: Math.max(r.minH, Math.min(r.maxH, Math.round(d.h * s))),
+  };
 }
 
 /** Allowed width/height range for a module. */
@@ -97,17 +112,29 @@ export function nearestFree(g: Grid, layout: PlacedModule[], w: number, h: numbe
   return best;
 }
 
-/** The starting layout (matches the design): wordmark top left, date/clock/weather top right, system bottom left. */
+/** The starting layout (matches the design): wordmark top left, date+time and weather top right, system bottom left. */
 export function defaultLayout(g: Grid): PlacedModule[] {
-  const right = g.cols - 1;
   const want: PlacedModule[] = [
-    { id: "wordmark", x: 1, y: 1 },
-    { id: "date", x: right - 20, y: 1 },
-    { id: "clock", x: right - 13, y: 1 },
-    { id: "weather", x: right - 20, y: 8 },
-    { id: "system", x: 1, y: g.rows - 1 - 11 },
+    { id: "wordmark", x: 0, y: 0 },
+    { id: "datetime", x: g.cols - 20, y: 0 },
+    { id: "weather", x: g.cols - 20, y: 7 },
+    { id: "system", x: 0, y: g.rows - 11 },
   ];
   return settle(g, want);
+}
+
+/** Before v0.6 date and clock were two modules: they became one, "datetime", where the clock was. */
+function migrate(layout: PlacedModule[]): PlacedModule[] {
+  if (layout.some((m) => m.id === "datetime")) return layout.filter((m) => m.id !== "date" && m.id !== "clock");
+  const old = layout.find((m) => m.id === "clock") ?? layout.find((m) => m.id === "date");
+  if (!old) return layout;
+  const out = layout.filter((m) => m.id !== "date" && m.id !== "clock");
+  const date = layout.find((m) => m.id === "date");
+  // Take the top-left of the two, so it grows into the space both used to cover.
+  const x = Math.min(old.x, date?.x ?? old.x);
+  const y = Math.min(old.y, date?.y ?? old.y);
+  out.push({ id: "datetime", x, y });
+  return out;
 }
 
 /**
@@ -117,12 +144,12 @@ export function defaultLayout(g: Grid): PlacedModule[] {
  */
 export function settle(g: Grid, layout: PlacedModule[]): PlacedModule[] {
   const out: PlacedModule[] = [];
-  for (const m of layout) {
+  for (const m of migrate(layout)) {
     const d = findModule(m.id);
     if (!d || out.some((o) => o.id === m.id)) continue;
-    const r = sizeRange(m.id);
-    let w = Math.max(r.minW, Math.min(r.maxW, Math.round(m.w ?? d.w), g.cols));
-    let h = Math.max(r.minH, Math.min(r.maxH, Math.round(m.h ?? d.h), g.rows));
+    // Sizes keep the module's shape (older saves may have a stretched w/h: use its width).
+    let { w, h } = m.w || m.h ? scaledSize(m.id, (m.w ?? d.w) / d.w) : { w: d.w, h: d.h };
+    if (w > g.cols || h > g.rows) ({ w, h } = scaledSize(m.id, Math.min(g.cols / d.w, g.rows / d.h)));
     const x = Math.max(0, Math.min(g.cols - w, Math.round(m.x)));
     const y = Math.max(0, Math.min(g.rows - h, Math.round(m.y)));
     let spot = fits(g, out, { x, y, w, h }) ? { x, y } : nearestFree(g, out, w, h, x, y);

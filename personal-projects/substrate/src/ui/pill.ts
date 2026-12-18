@@ -1,12 +1,13 @@
-// The control card: bottom centre of a monitor, shown only by middle-clicking the wallpaper
-// (middle-click again, or click anywhere else, to hide it). Two labelled rows:
-//   // open   ./media ./effects ./modules     (the open panel reads "> name")
-//   // fit    [fill] fit stretch               (for the current media; hidden without media)
+// The control card: bottom centre of a monitor. Middle-clicking the wallpaper opens the media
+// carousel with this card under it (middle-click again to close both). Two labelled rows:
+//   // configure  ./effects ./modules        (the open panel reads "> name")
+//   // display    [fill] fit stretch         (for the current media; hidden without media)
+// Labels sit a step dimmer than the commands.
 import type { FitMode } from "../bridge";
 import { setTerm, term } from "./term";
 
-export type PillKind = "media" | "effects" | "modules";
-const KINDS: PillKind[] = ["media", "effects", "modules"];
+export type PillKind = "effects" | "modules";
+const KINDS: PillKind[] = ["effects", "modules"];
 const FITS: FitMode[] = ["fill", "fit", "stretch"];
 
 export interface PillHooks {
@@ -21,17 +22,17 @@ export class Pill {
   private buttons = new Map<PillKind, HTMLButtonElement>();
   private fitButtons = new Map<FitMode, HTMLButtonElement>();
   private fitRow: HTMLElement;
-  private active: PillKind | null = null;
+  private active: string | null = null;
   private suppressed = false;
 
   constructor(area: HTMLElement, private hooks: PillHooks) {
     this.el.className = "pill-bar glass pill";
-    const openRow = this.row("// open");
+    const openRow = this.row("// configure");
     for (const k of KINDS) {
       const b = this.button(openRow, () => hooks.pick(k));
       this.buttons.set(k, b);
     }
-    this.fitRow = this.row("// fit");
+    this.fitRow = this.row("// display");
     for (const f of FITS) {
       const b = this.button(this.fitRow, () => {
         hooks.setFit(f);
@@ -86,8 +87,8 @@ export class Pill {
     return this.el.classList.contains("shown");
   }
 
-  /** Which panel is open (null = none). While one is open the card stays up. */
-  setActive(kind: PillKind | null) {
+  /** Which panel is open (null = none; "media" highlights nothing). While one is open the card stays up. */
+  setActive(kind: string | null) {
     this.active = kind;
     this.render();
     if (kind) this.show();

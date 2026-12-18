@@ -1,4 +1,4 @@
-// The modules on one monitor: placing them, edit mode (dot grid, move, resize, remove) and
+// The modules on one monitor: placing them, edit mode (dimmed backdrop, move, resize, remove) and
 // feeding them metrics and weather.
 //
 // Dragging works on the wallpaper behind the desktop icons: in edit mode Rust hands the left
@@ -7,8 +7,9 @@
 // (the hook swallowed it), so a drag ends ONLY on mouseup, never on `buttons === 0`.
 import type { Metrics, PlacedModule, Weather } from "../bridge";
 import { el } from "./dom";
-import { GRID, boxOf, fits, gridFor, nearestFree, pixelRect, settle, sizeRange, type Box, type Grid } from "./layout";
+import { boxOf, fits, gridFor, nearestFree, pixelRect, scaledSize, settle, type Box, type Grid } from "./layout";
 import { findModule } from "./registry";
+import { setTerm } from "../ui/term";
 import type { ModuleDef, ModuleInstance } from "./types";
 
 interface Live {
@@ -41,7 +42,7 @@ interface Gesture {
 export class ModuleLayer {
   readonly el = el("div", "modules");
   private grid: Grid;
-  private gridEl: HTMLElement | null = null;
+  private dimEl: HTMLElement | null = null;
   private layout: PlacedModule[] = [];
   private live = new Map<string, Live>();
   private editing = false;
@@ -94,14 +95,17 @@ export class ModuleLayer {
     const box = el("div", `module${def.card ? " mod-card glass" : ""}`);
     box.dataset.module = def.id;
     const inst = def.mount(box);
-    const remove = el("button", "remove t", "x");
+    const remove = el("button", "remove t");
+    setTerm(remove, "[x]");
     remove.title = "remove";
     remove.addEventListener("mousedown", (e) => e.stopPropagation());
     remove.addEventListener("click", (e) => {
       e.stopPropagation();
       this.toggle(def.id);
     });
-    const handle = el("div", "resize");
+    // An ASCII corner, bottom right: drag it to resize.
+    const handle = el("div", "resize t");
+    setTerm(handle, "_|");
     handle.title = "drag to resize";
     handle.addEventListener("mousedown", (e) => this.onDown(e, def.id, "resize"));
     box.append(remove, handle);
@@ -146,14 +150,13 @@ export class ModuleLayer {
 
   setEditing(on: boolean) {
     this.editing = on;
-    if (on && !this.gridEl) {
-      this.gridEl = el("div", "grid-dots");
-      // Dots on the grid lines, i.e. in the gutters between modules.
-      this.gridEl.style.backgroundPosition = `${this.grid.ox - GRID.unit / 2}px ${this.grid.oy - GRID.unit / 2}px`;
-      this.area.prepend(this.gridEl);
+    // The grid isn't drawn (still snaps): the wallpaper dims so modules stand out.
+    if (on && !this.dimEl) {
+      this.dimEl = el("div", "edit-dim");
+      this.area.prepend(this.dimEl);
     } else if (!on) {
-      this.gridEl?.remove();
-      this.gridEl = null;
+      this.dimEl?.remove();
+      this.dimEl = null;
       this.cancel();
     }
   }
@@ -183,16 +186,21 @@ export class ModuleLayer {
   private onMove(e: MouseEvent) {
     const g = this.gesture;
     if (!g) return;
-    const dx = Math.round((e.clientX - g.sx) / GRID.unit);
-    const dy = Math.round((e.clientY - g.sy) / GRID.unit);
+    const dx = Math.round((e.clientX - g.sx) / this.grid.ux);
+    const dy = Math.round((e.clientY - g.sy) / this.grid.uy);
     const next = { ...g.start };
     if (g.kind === "move") {
       next.x = Math.max(0, Math.min(this.grid.cols - next.w, g.start.x + dx));
       next.y = Math.max(0, Math.min(this.grid.rows - next.h, g.start.y + dy));
     } else {
-      const r = sizeRange(g.m.id);
-      next.w = Math.max(r.minW, Math.min(r.maxW, this.grid.cols - next.x, g.start.w + dx));
-      next.h = Math.max(r.minH, Math.min(r.maxH, this.grid.rows - next.y, g.start.h + dy));
+      // Size only: the module keeps its shape. The drag's scale is the average of how far it
+      // stretched each side, then both sides follow it.
+      const d = g.live.def;
+      const want = ((g.start.w + dx) / d.w + (g.start.h + dy) / d.h) / 2;
+      const room = Math.min((this.grid.cols - next.x) / d.w, (this.grid.rows - next.y) / d.h);
+      const sz = scaledSize(g.m.id, Math.min(want, room));
+      next.w = sz.w;
+      next.h = sz.h;
     }
     if (next.x === g.now.x && next.y === g.now.y && next.w === g.now.w && next.h === g.now.h) return;
     g.now = next;
@@ -235,6 +243,6 @@ export class ModuleLayer {
     for (const l of this.live.values()) l.inst.dispose?.();
     this.live.clear();
     this.el.remove();
-    this.gridEl?.remove();
+    this.dimEl?.remove();
   }
 }

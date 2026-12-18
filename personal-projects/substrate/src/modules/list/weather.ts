@@ -1,7 +1,10 @@
-// Weather: a big 34°, ~ partly_cloudy, hi:38° | lo:27°.
+// Weather:
+//   > outside_temp              @shiremanstown_
+//   34°f                         ~ partly_cloudy
+//                               hi:38° | lo:27°
 import type { Weather } from "../../bridge";
 import { setTerm, term } from "../../ui/term";
-import { el, setText } from "../dom";
+import { el, handle, setText } from "../dom";
 import type { ModuleDef } from "../types";
 
 /** WMO weather codes (Open-Meteo) as snake_case words. */
@@ -29,24 +32,30 @@ const weather: ModuleDef = {
   id: "weather",
   name: "weather",
   order: 40,
-  w: 20,
-  h: 5,
+  w: 22,
+  h: 7,
   card: true,
   needs: { weather: true },
   mount(host) {
-    host.classList.add("mod-weather");
-    const big = el("div", "display big");
-    const num = el("span", "", "--");
-    // The design's degree is a small ring; Thuast's ° is a block, so it's drawn in mono.
-    big.append(num, el("span", "deg", "°"));
-    const sky = term("~ locating...");
+    host.classList.add("mod-pair", "mod-weather");
+    const city = term(handle("locating"));
+    const top = el("div", "row");
+    top.append(term("> outside_temp"), city);
+
+    const num = el("span", "display big", "--");
+    const left = el("div", "val");
+    left.append(num, term("°f", "unit"));
+    const sky = term("~ --");
     const range = term("hi:--° | lo:--°");
-    const right = el("div", "right");
+    const right = el("div", "side");
     right.append(sky, range);
-    host.append(big, right);
+    const bottom = el("div", "bottom");
+    bottom.append(left, right);
+    host.append(top, bottom);
     return {
       weather(w: Weather) {
         setText(num, Number.isNaN(w.temp) ? "--" : String(Math.round(w.temp)));
+        setTerm(city, handle(w.city));
         setTerm(sky, `~ ${condition(w.code)}`);
         setTerm(range, `hi:${deg(w.hi)} | lo:${deg(w.lo)}`);
       },

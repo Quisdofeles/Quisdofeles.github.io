@@ -90,6 +90,8 @@ export interface UiConfig {
   flags: Record<string, boolean>;
   /** Light ring around the screen edge (tray setting, off by default). */
   ring: boolean;
+  /** Look of the modules, shared by every monitor. radius: card corner radius in CSS px. */
+  look: { radius?: number };
 }
 
 export const fileUrl = (path: string) => convertFileSrc(path);
@@ -109,10 +111,11 @@ export const api = {
       modules: c?.modules ?? {},
       flags: c?.flags ?? {},
       ring: c?.ring === true,
+      look: c?.look ?? {},
     };
   },
   /** Save one entry of a section (null deletes it). Every window hears substrate:config. */
-  saveUi: (section: "presets" | "modules" | "flags", key: string, value: unknown) =>
+  saveUi: (section: "presets" | "modules" | "flags" | "look", key: string, value: unknown) =>
     invoke("save_ui_config", { section, key, value: value ?? null }),
   saveView: (key: string, value: ViewConfig) => invoke("save_ui_config", { section: "monitors", key, value }),
   saveFit: (media: string, fit: FitMode) => invoke("save_ui_config", { section: "fit", key: media, value: fit }),

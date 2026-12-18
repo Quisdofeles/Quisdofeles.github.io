@@ -4,10 +4,10 @@ A live wallpaper for Windows, built with Tauri 2. It sits behind the desktop ico
 
 ## Using it
 
-- Middle-click the wallpaper: the control card appears at the bottom of that monitor. **// open** has **./media ./effects ./modules**; **// fit** sets the current media to **fill**, **fit** or **stretch** (stretch spans all monitors). Middle-click again or click elsewhere to hide it.
-- **./media** opens the media carousel. Scroll or click side cards to browse, click the centre card to apply. **./delete** under it sends that file to the Recycle Bin (asks once). **+ add_media** copies files into `%USERPROFILE%\Substrate`.
+- Middle-click the wallpaper: the media carousel opens, with the control card under it. **// configure** has **./effects ./modules**; **// display** sets the current media to **fill**, **fit** or **stretch** (stretch spans all monitors). Middle-click again to close.
+- In the carousel: Scroll or click side cards to browse, click the centre card to apply. **./delete** under it sends that file to the Recycle Bin (asks once). **+ add_media** copies files into `%USERPROFILE%\Substrate`.
 - **./effects** opens the effect library: click a preset to apply it to every monitor. **+ new** / **./edit** open the mixer: the wallpaper comes in front of your apps so you can type, and every change shows live. A preset is a stack of layers (ascii, pixelate, led_matrix, dither, scanlines_crt, grain, bloom_glow, chromatic_aberration, color, vignette), each with opacity and a blend mode.
-- **./modules** shows a dot grid and the module library on that monitor: add or remove modules (wordmark, date, clock, weather, system monitor) drag them where you like, and drag a module's corner to resize it (any aspect). Each monitor keeps its own layout.
+- **./modules** dims the wallpaper and shows the module library on that monitor: add or remove modules (wordmark, date_time, weather, system monitor), drag them where you like, drag a module's `_|` corner to resize it (it keeps its shape), and pick the cards' corner radius. Each monitor keeps its own layout.
 - **Ctrl+Alt+Space** brings the wallpaper in front of all windows; press it again to send it back.
 - Weather uses Windows location (or an approximate IP location if that's off) and Open-Meteo. CPU temperature asks for admin once (PawnIO driver + a silent helper task).
 - When a game or other app is fullscreen, the wallpaper pauses. The tray menu has the pause options, the light ring setting, the media folder, Start with Windows, and updates.
@@ -28,7 +28,7 @@ A live wallpaper for Windows, built with Tauri 2. It sits behind the desktop ico
 | `src-tauri/src/input.rs` | Forwards mouse input from the bare desktop to the wallpaper. |
 | `src-tauri/src/media.rs` | Media folder, thumbnails, the `media://` file server (with CORS, for WebGL). |
 | `src-tauri/src/metrics.rs`, `sensors.rs` | Widget numbers: CPU, RAM, NVIDIA GPU via NVML, CPU temperature via PawnIO. |
-| `src-tauri/src/weather.rs` | Weather for the weather and clock modules. |
+| `src-tauri/src/weather.rs` | Weather (and the city) for the weather module. |
 | `src-tauri/src/lib.rs` | Tray menu, settings, hotkey, start with Windows. |
 | `src-tauri/src/updates.rs` | Self-update from GitHub Releases. |
 

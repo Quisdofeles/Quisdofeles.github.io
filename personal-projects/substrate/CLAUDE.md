@@ -30,17 +30,20 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   - radius 22px on cards, 19px on the control pill.
   - Blur must only exist while visible (hidden things use `visibility:hidden` or are removed).
 - **Light ring** around the screen edge: a tray setting, OFF by default (`ui.ring`).
-- The design reference is the screenshot the user designed in chat: wordmark top left (now on a glass card, user asked in v0.5), date tile + clock + weather top right, system monitor bottom left.
+- The design reference is the screenshot the user designed in chat: wordmark top left (now on a glass card, user asked in v0.5), date_time + weather top right, system monitor bottom left.
 
 ## Interaction rules
 
 - **Click-only everywhere, except the effect mixer.** The mixer is the only place typing is
   allowed: opening it brings that monitor's wallpaper window in front of all apps
   (`api.setFront(true)` → `Command::SetFront`), closing sends it back behind the icons.
-- Control card (`src/ui/pill.ts`): bottom centre of the monitor, shown ONLY by middle-click
-  (no hover reveal; the user removed it). Middle-click again or click elsewhere hides it.
-  Two labelled rows: `// open  ./media ./effects ./modules` and `// fit  [fill] fit stretch`
-  (fit of the current media; row hidden with no media). No transition button (parked).
+- Middle-click opens the media carousel AND the control card under it (no hover reveal, no
+  ./media button: the user removed both). Middle-click again closes everything; closing the
+  carousel hides the card too.
+- Control card (`src/ui/pill.ts`), bottom centre. Two labelled rows, labels a step dimmer than
+  the commands: `// configure  ./effects ./modules` and `// display  [fill] fit stretch`
+  (fit of the current media; row hidden with no media). Hidden while in module edit mode (the
+  library takes the bottom). No transition button (parked).
 - Middle-click reaches the page as a `substrate:middle` event from Rust (a posted
   WM_MBUTTON message gets dropped by Chromium while the window isn't active), plus the DOM
   mousedown when the page gets it directly; `main.ts → middle` takes one press once.
@@ -48,8 +51,10 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - Media switcher (coverflow): behaviour unchanged since v0.3; only restyled. Under the centre
   card: `./delete` → `> confirm_delete` / `./keep` (file goes to the Recycle Bin,
   `media.rs → delete_media`). Thumbnails are 1280px wide (cache key suffix `-hd`).
-- Module edit mode: faint dot grid (24px), drag modules (snap, no overlap), drag the corner
-  bracket to resize, `x` removes, `> done` exits. A drag ends only on mouseup (the hooked
+- Module edit mode: the wallpaper dims (`.edit-dim`); the grid snaps but is NOT drawn (user
+  asked). Drag modules (no overlap), drag the ASCII `_|` corner to resize, `[x]` removes,
+  `// corner_radius 0 6 12 [22] 32` in the library sets every module card's radius
+  (`ui.look.radius` → `--mod-radius`), `> done` exits. A drag ends only on mouseup (the hooked
   button never shows in `buttons`/key state, so don't poll it). Drag works behind the icons because Rust installs a low-level mouse hook
   only while editing (`src-tauri/src/input.rs`), handing the left button to the page instead
   of Explorer (no selection rectangle).
@@ -76,12 +81,18 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 
 ## Modules (`src/modules/`)
 
-- Add, remove, move, resize (free aspect, 0.5×–2× of the default size per side, in grid units:
-  24px, 16px gutters). Saved as `w`/`h` on the placed module only when not the default.
+- Add, remove, move, resize: SIZE ONLY, the shape (aspect ratio) is fixed (user asked; 0.5×–2× of
+  the default, `layout.ts → scaledSize`), and corner radius.
+  Grid (`layout.ts → gridFor`): cells of ~24px stretched per axis to fill the work area, so
+  every gap is 16px, including module-to-screen-edge (the user wants even corners). Saved as `w`/`h` on the placed module only when not the default.
   Content scales with the box: module CSS is in em; `host.ts → place` sets font-size to
   13px × min(w/def.w, h/def.h). Module cards are `.mod-card.glass` (not `.card`: that's the switcher's).
 - Adding a module = one file in `list/` default-exporting a `ModuleDef`.
-- Starters: wordmark 12×4 (glass card + `// v<version>`), date_tile 7×7, clock 13×7, weather 20×5, system_monitor 17×11.
+- Starters: wordmark 12×4 (glass card + `// v<version>`), date_time 22×7, weather 22×7,
+  system_monitor 17×11. date_time and weather share one shape (`.mod-pair`): label row on top
+  (`> local_time  // thursday`, `> outside_temp  @city_`), big value + small unit bottom left
+  (`10:25 [pm]`, `32 °f`), details bottom right. The old date and clock modules were merged
+  into date_time in v0.6 (`layout.ts → migrate`).
 - Metrics and weather are only fetched while a module needs them and the wallpaper runs.
 - Weather (`src-tauri/src/weather.rs`): Windows location → else IP location (BigDataCloud
   keyless client endpoint, also gives the city name) → Open-Meteo, °F, every 15 min.

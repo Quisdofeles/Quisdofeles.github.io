@@ -81,7 +81,7 @@ interface Area {
 }
 
 interface OpenPanel {
-  kind: PillKind;
+  kind: PillKind | "media";
   area: Area;
   close(): void;
 }
@@ -164,6 +164,7 @@ class Wall {
     this.info.monitors.forEach((m, i) => this.buildArea(m.key.replace(/^span:/, ""), rects[i]));
     this.syncNeeds();
     this.applyRing();
+    this.applyLook();
 
     // Pointer position for shaders (iMouse), in viewport device px with origin bottom-left.
     window.addEventListener("mousemove", (e) => {
@@ -215,6 +216,7 @@ class Wall {
     }
     this.syncNeeds();
     this.applyRing();
+    this.applyLook();
     for (const a of this.areas) a.pill.render();
     if (this.panel?.kind === "effects") (this.panel as OpenPanel & { lib?: EffectsLibrary }).lib?.render();
   }
@@ -255,6 +257,15 @@ class Wall {
     document.documentElement.style.setProperty("--glass-blur", `${blur.toFixed(2)}px`);
   }
 
+  /** Module card corner radius (modules library → // corner_radius). */
+  private moduleRadius(): number {
+    const r = Number(this.config.look.radius);
+    return Number.isFinite(r) && r >= 0 ? r : 22;
+  }
+  private applyLook() {
+    document.documentElement.style.setProperty("--mod-radius", `${this.moduleRadius()}px`);
+  }
+
   private applyRing() {
     for (const a of this.areas) a.el.classList.toggle("ring", this.config.ring);
   }
@@ -291,7 +302,7 @@ class Wall {
 
     const hint = document.createElement("div");
     hint.className = "hint";
-    hint.append(term("// no_media_loaded", "", "div"), term("middle-click anywhere > ./media", "", "div"));
+    hint.append(term("// no_media_loaded", "", "div"), term("middle-click anywhere to pick media", "", "div"));
 
     const area = { key, rect, el, modules, hint, chip: null } as unknown as Area;
     area.pill = new Pill(el, {
@@ -323,15 +334,13 @@ class Wall {
     const r = (a: Area) => a.rect;
     const area = this.areas.find((a) => x >= r(a).x && x < r(a).x + r(a).width && y >= r(a).y && y < r(a).y + r(a).height) ?? this.areas[0];
     if (!area) return;
-    const wasShown = area.pill.shown;
-    for (const a of this.areas) if (a !== area) a.pill.hide();
-    if (wasShown) {
-      this.panel?.close();
-      area.pill.hide();
-    } else {
-      if (this.panel && this.panel.area !== area) this.panel.close();
-      area.pill.show();
-    }
+    // Open: the media carousel with the control card under it. Anything open: close it all.
+    const open = this.panel !== null || this.areas.some((a) => a.pill.shown);
+    this.panel?.close();
+    for (const a of this.areas) a.pill.hide();
+    if (open) return;
+    area.pill.show();
+    this.openSwitcher(area);
   }
 
   /** Fit for the current media (saved per media). */
@@ -365,8 +374,8 @@ class Wall {
     const same = this.panel && this.panel.kind === kind && this.panel.area === area;
     this.panel?.close();
     if (same) return;
-    if (kind === "media") this.openSwitcher(area);
-    else if (kind === "effects") this.openEffects(area);
+    area.pill.show(); // the carousel closing just hid it
+    if (kind === "effects") this.openEffects(area);
     else this.openModules(area);
   }
 
@@ -399,7 +408,11 @@ class Wall {
         }
         for (const a of this.areas) a.pill.render();
       },
-      onClose: () => this.panel === panel && this.setPanel(null),
+      onClose: () => {
+        if (this.panel !== panel) return;
+        this.setPanel(null);
+        area.pill.hide(); // closing the carousel puts the card away too
+      },
     });
     const panel: OpenPanel = { kind: "media", area, close: () => sw.close() };
     this.setPanel(panel);
@@ -495,10 +508,20 @@ class Wall {
     area.modules.setEditing(true);
     area.el.classList.add("editing");
     void api.setEditMode(true);
+    // The library takes the bottom of the screen: the control card steps aside.
+    area.pill.setSuppressed(true);
     const lib = new ModulesLibrary(area.el, {
       has: (id) => area.modules.has(id),
       toggle: (id) => area.modules.toggle(id),
+      radius: () => this.moduleRadius(),
+      setRadius: (px) => {
+        this.config.look.radius = px;
+        this.applyLook();
+        void api.saveUi("look", "radius", px);
+      },
       onDone: () => {
+        area.pill.setSuppressed(false);
+        area.pill.hide();
         area.modules.setEditing(false);
         area.el.classList.remove("editing");
         void api.setEditMode(false);

@@ -165,15 +165,21 @@ export class EffectsLibrary {
   }
 }
 
+/** Corner radius steps for module cards (CSS px). */
+export const RADII = [0, 6, 12, 22, 32];
+
 export interface ModulesLibraryHost {
   has(id: string): boolean;
   toggle(id: string): void;
+  radius(): number;
+  setRadius(px: number): void;
   onDone(): void;
 }
 
 export class ModulesLibrary {
   private panel = document.createElement("section");
   private shelf = document.createElement("div");
+  private radii = document.createElement("div");
   private closed = false;
 
   constructor(root: HTMLElement, private host: ModulesLibraryHost) {
@@ -184,16 +190,28 @@ export class ModulesLibrary {
     head.className = "head";
     const title = document.createElement("div");
     title.style.cssText = "display:flex;gap:10px";
-    title.append(term("// modules.library"), term("[drag to arrange]"));
+    title.append(term("// modules.library"), term("[drag to move | _| to resize]"));
     head.append(title, cmd("> done", () => this.close(), "on"));
     this.shelf.className = "shelf";
-    this.panel.append(head, this.shelf);
+    this.radii.className = "lib-row";
+    this.panel.append(head, this.shelf, this.radii);
     root.append(this.panel);
     this.render();
   }
 
   render() {
     if (this.closed) return;
+    this.radii.innerHTML = "";
+    this.radii.append(term("// corner_radius", "lib-label"));
+    const r = this.host.radius();
+    for (const px of RADII) {
+      const b = cmd(r === px ? `[${px}]` : String(px), (e) => {
+        e.stopPropagation();
+        this.host.setRadius(px);
+        this.render();
+      }, r === px ? "on" : "");
+      this.radii.append(b);
+    }
     this.shelf.innerHTML = "";
     for (const m of MODULES) {
       const on = this.host.has(m.id);
