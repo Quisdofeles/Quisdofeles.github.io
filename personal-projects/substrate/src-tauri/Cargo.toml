@@ -1,6 +1,6 @@
 [package]
 name = "substrate"
-version = "0.3.2"
+version = "0.4.0"
 description = "Substrate:. live wallpaper"
 edition = "2021"
 
@@ -21,6 +21,9 @@ tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 nvml-wrapper = "0.13"
+# Weather module: HTTPS requests (Open-Meteo, BigDataCloud) and Windows location services.
+ureq = { version = "3", features = ["json"] }
+windows = { version = "0.62", features = ["Devices_Geolocation", "Foundation", "Win32_System_Com"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

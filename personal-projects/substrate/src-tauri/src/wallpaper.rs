@@ -20,8 +20,10 @@ use windows_sys::Win32::Foundation::RECT;
 pub enum Command {
     /// Settings changed: recompute pause state (and rebuild if span mode flipped).
     Refresh,
-    /// Toggle "front mode": wallpapers float above all windows, or go back behind.
+    /// Toggle "front mode" (hotkey/tray): every wallpaper floats above all windows, or goes back behind.
     ToggleFront,
+    /// Front mode for one wallpaper window only (the effect mixer needs the keyboard).
+    SetFront { label: String, front: bool },
     /// Tear everything down (app is quitting).
     Shutdown,
 }
@@ -52,6 +54,8 @@ pub struct MonitorArea {
 pub struct WallGeometry {
     pub rect: RECT,
     pub hwnd: Hwnd,
+    /// In front of all windows: gets real input, so nothing is forwarded to it.
+    pub front: bool,
 }
 
 struct Wall {
@@ -61,6 +65,7 @@ struct Wall {
     /// Indexes into `monitors` that this window covers.
     covers: Vec<usize>,
     paused: Option<bool>,
+    front: bool,
 }
 
 struct WallManager {
@@ -93,7 +98,12 @@ pub fn spawn(app: AppHandle, rx: Receiver<Command>) {
                         break;
                     }
                     Ok(Command::ToggleFront) => {
-                        m.set_front(!m.front);
+                        let front = !m.front;
+                        m.set_front(|_| true, front);
+                        m.tick();
+                    }
+                    Ok(Command::SetFront { label, front }) => {
+                        m.set_front(|w| w.label == label, front);
                         m.tick();
                     }
                     Ok(Command::Refresh) | Err(RecvTimeoutError::Timeout) => m.tick(),
@@ -122,8 +132,8 @@ impl WallManager {
             eprintln!("[substrate] rebuilding wallpaper windows: {reason}");
             self.rebuild(monitors, span);
         }
-        if let (Some(host), false) = (self.host, self.front) {
-            for w in &self.walls {
+        if let Some(host) = self.host {
+            for w in self.walls.iter().filter(|w| !w.front) {
                 desktop::ensure_below_icons(w.hwnd, &host);
             }
         }
@@ -148,7 +158,7 @@ impl WallManager {
         if self.walls.iter().any(|w| !desktop::is_window(w.hwnd)) {
             return Some("a wallpaper window was destroyed");
         }
-        if !self.front && self.walls.iter().any(|w| desktop::parent_of(w.hwnd) != host.parent) {
+        if self.walls.iter().any(|w| !w.front && desktop::parent_of(w.hwnd) != host.parent) {
             return Some("a wallpaper window was detached");
         }
         None
@@ -169,6 +179,7 @@ impl WallManager {
         }
         self.host = None;
         self.front = false;
+        self.state().front.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn rebuild(&mut self, monitors: Vec<Monitor>, span: bool) {
@@ -230,35 +241,43 @@ impl WallManager {
             desktop::attach(hwnd, &host, rect);
             let _ = win.show();
             desktop::place(hwnd, &host, rect); // re-assert position/Z-order after show
-            self.walls.push(Wall { label, hwnd, rect, covers, paused: None });
+            self.walls.push(Wall { label, hwnd, rect, covers, paused: None, front: false });
         }
-        if let Ok(mut g) = self.state().geometry.lock() {
-            *g = self.walls.iter().map(|w| WallGeometry { rect: w.rect, hwnd: w.hwnd }).collect();
-        }
+        self.sync_geometry();
         self.host = Some(host);
     }
 
-    fn set_front(&mut self, front: bool) {
-        let Some(host) = self.host else { return };
-        if front == self.front {
-            return;
+    fn sync_geometry(&self) {
+        if let Ok(mut g) = self.state().geometry.lock() {
+            *g = self.walls.iter().map(|w| WallGeometry { rect: w.rect, hwnd: w.hwnd, front: w.front }).collect();
         }
-        self.front = front;
-        for w in &self.walls {
+    }
+
+    /// Bring the walls picked by `which` in front of all windows, or send them back behind.
+    fn set_front(&mut self, which: impl Fn(&Wall) -> bool, front: bool) {
+        let Some(host) = self.host else { return };
+        let app = self.app.clone();
+        let state = app.state::<AppState>();
+        for w in self.walls.iter_mut().filter(|w| which(w) && w.front != front) {
+            w.front = front;
             if front {
                 desktop::bring_to_front(w.hwnd, w.rect);
             } else {
                 desktop::leave_front(w.hwnd);
                 desktop::attach(w.hwnd, &host, w.rect);
             }
-        }
-        self.state().front.store(front, std::sync::atomic::Ordering::SeqCst);
-        if let Ok(mut map) = self.state().walls.lock() {
-            for info in map.values_mut() {
-                info.front = front;
+            if let Ok(mut map) = state.walls.lock() {
+                if let Some(info) = map.get_mut(&w.label) {
+                    info.front = front;
+                }
             }
+            let _ = app.emit_to(w.label.as_str(), "substrate:front", front);
         }
-        let _ = self.app.emit("substrate:front", front);
+        self.front = self.walls.iter().any(|w| w.front);
+        // Input forwarding stops only when every wall is in front (they all get real input).
+        let all = !self.walls.is_empty() && self.walls.iter().all(|w| w.front);
+        state.front.store(all, std::sync::atomic::Ordering::SeqCst);
+        self.sync_geometry();
     }
 
     fn update_pause(&mut self) {
@@ -270,7 +289,7 @@ impl WallManager {
         // every monitor it covers is paused... except "all monitors" mode, which is global).
         let per_monitor: Vec<bool> = if settings.paused {
             vec![true; self.monitors.len()]
-        } else if self.front {
+        } else if self.walls.iter().all(|w| w.front) && self.front {
             vec![false; self.monitors.len()] // you're looking at it
         } else {
             match settings.fullscreen_pause {
@@ -289,7 +308,12 @@ impl WallManager {
 
         let mut any_running = false;
         for wall in self.walls.iter_mut() {
-            let paused = wall.covers.iter().all(|&i| per_monitor.get(i).copied().unwrap_or(false));
+            // A wall in front is being looked at (and edited): never paused, unless by the user.
+            let paused = if wall.front && !settings.paused {
+                false
+            } else {
+                wall.covers.iter().all(|&i| per_monitor.get(i).copied().unwrap_or(false))
+            };
             any_running |= !paused;
             if wall.paused != Some(paused) {
                 wall.paused = Some(paused);

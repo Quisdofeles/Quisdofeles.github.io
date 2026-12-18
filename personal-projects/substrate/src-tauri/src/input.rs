@@ -10,7 +10,8 @@
 
 use crate::desktop::{self, Hwnd};
 use crate::AppState;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -77,6 +78,7 @@ pub fn spawn(app: AppHandle) {
                 wc.hInstance,
                 std::ptr::null(),
             );
+            INPUT_HWND.store(hwnd as isize, Ordering::SeqCst);
             SetTimer(hwnd, TIMER_CHECK, 500, None);
             sync_registration(hwnd);
             let mut msg: MSG = std::mem::zeroed();
@@ -140,8 +142,116 @@ fn wall_under(pt: POINT) -> Option<Hwnd> {
     let state = fwd().app.state::<AppState>();
     let geo = state.geometry.lock().ok()?;
     geo.iter()
-        .find(|g| pt.x >= g.rect.left && pt.x < g.rect.right && pt.y >= g.rect.top && pt.y < g.rect.bottom)
+        .find(|g| !g.front && pt.x >= g.rect.left && pt.x < g.rect.right && pt.y >= g.rect.top && pt.y < g.rect.bottom)
         .map(|g| g.hwnd)
+}
+
+/// The wallpaper window under a screen point, ignoring what covers it.
+fn wall_at(pt: POINT) -> Option<Hwnd> {
+    let state = fwd().app.state::<AppState>();
+    let geo = state.geometry.lock().ok()?;
+    geo.iter()
+        .find(|g| !g.front && pt.x >= g.rect.left && pt.x < g.rect.right && pt.y >= g.rect.top && pt.y < g.rect.bottom)
+        .map(|g| g.hwnd)
+}
+
+// ---------- Module edit mode: real drags on the wallpaper ----------
+//
+// A drag on the bare desktop normally draws Explorer's selection rectangle over the icons.
+// While a wallpaper is arranging modules, a low-level mouse hook (installed only then, on
+// this thread) takes the left button over that wallpaper away from Explorer and hands it to
+// the page instead. Between press and release the page keeps getting the moves and the
+// release wherever the cursor goes (like mouse capture). Nothing else is touched: moves
+// always pass through, and the hook is removed as soon as editing ends.
+
+/// Wallpaper windows (top-level hwnds) that are in module edit mode.
+static EDITING: Mutex<Vec<Hwnd>> = Mutex::new(Vec::new());
+static INPUT_HWND: AtomicIsize = AtomicIsize::new(0);
+const WM_APP_SYNC_HOOK: u32 = WM_APP + 1;
+static mut HOOK: HHOOK = std::ptr::null_mut();
+/// The wallpaper input window that owns the current drag (0 = no drag).
+static DRAG: AtomicIsize = AtomicIsize::new(0);
+
+/// Called by the page: this wallpaper window starts/stops arranging modules.
+pub fn set_editing(wall: Hwnd, on: bool) {
+    if let Ok(mut e) = EDITING.lock() {
+        e.retain(|&w| w != wall && desktop::is_window(w));
+        if on {
+            e.push(wall);
+        }
+    }
+    let hwnd = INPUT_HWND.load(Ordering::SeqCst);
+    if hwnd != 0 {
+        unsafe { PostMessageW(hwnd as HWND, WM_APP_SYNC_HOOK, 0, 0) };
+    }
+}
+
+unsafe fn sync_hook() {
+    let want = EDITING.lock().map(|e| !e.is_empty()).unwrap_or(false);
+    if want && HOOK.is_null() {
+        HOOK = SetWindowsHookExW(WH_MOUSE_LL, Some(hook_proc), GetModuleHandleW(std::ptr::null()), 0);
+    } else if !want && !HOOK.is_null() {
+        UnhookWindowsHookEx(HOOK);
+        HOOK = std::ptr::null_mut();
+        DRAG.store(0, Ordering::SeqCst);
+    }
+}
+
+unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        let info = &*(lparam as *const MSLLHOOKSTRUCT);
+        let msg = wparam as u32;
+        let pt = info.pt;
+        match msg {
+            WM_LBUTTONDOWN => {
+                let editing = EDITING.lock().map(|e| e.clone()).unwrap_or_default();
+                if let Some(wall) = wall_under(pt).filter(|w| editing.contains(w)) {
+                    let target = target_for(wall);
+                    if target != 0 {
+                        DRAG.store(target, Ordering::SeqCst);
+                        post_at(target, WM_MOUSEMOVE, 0, pt);
+                        post_at(target, WM_LBUTTONDOWN, MK_LBUTTON, pt);
+                        return 1; // Explorer never sees it: no selection rectangle
+                    }
+                }
+            }
+            WM_MOUSEMOVE => {
+                let target = DRAG.load(Ordering::SeqCst);
+                if target != 0 {
+                    post_at(target, WM_MOUSEMOVE, MK_LBUTTON, pt); // the cursor still moves
+                }
+            }
+            WM_LBUTTONUP => {
+                let target = DRAG.swap(0, Ordering::SeqCst);
+                if target != 0 {
+                    post_at(target, WM_LBUTTONUP, 0, pt);
+                    return 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+}
+
+unsafe fn post_at(target: Hwnd, msg: u32, keys: usize, pt: POINT) {
+    let (x, y) = desktop::screen_to_client(target, pt.x, pt.y);
+    PostMessageW(target as HWND, msg, keys as WPARAM, make_lparam(x, y));
+}
+
+/// True while the edit hook owns the left button (raw input must not forward it as well).
+fn hook_owns_left(pt: POINT) -> bool {
+    let hooked = unsafe { !HOOK.is_null() };
+    if !hooked {
+        return false;
+    }
+    if DRAG.load(Ordering::SeqCst) != 0 {
+        return true;
+    }
+    match wall_at(pt) {
+        Some(w) => EDITING.lock().map(|e| e.contains(&w)).unwrap_or(false),
+        None => false,
+    }
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -227,8 +337,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     (RI_MOUSE_MIDDLE_BUTTON_UP, WM_MBUTTONUP),
                 ];
                 let mut any_button = false;
+                let mut pt = POINT { x: 0, y: 0 };
+                GetCursorPos(&mut pt);
+                let hooked_left = hook_owns_left(pt);
                 for (bit, wm) in pairs {
                     if flags & bit != 0 {
+                        if hooked_left && (wm == WM_LBUTTONDOWN || wm == WM_LBUTTONUP) {
+                            any_button = true;
+                            continue; // the edit hook already handed this one to the page
+                        }
                         forward(WM_MOUSEMOVE, 0); // make sure the page knows where we are
                         forward(wm, 0);
                         any_button = true;
@@ -238,7 +355,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     forward(WM_MOUSEWHEEL, wheel);
                     any_button = true;
                 }
-                if !any_button {
+                if !any_button && DRAG.load(Ordering::SeqCst) == 0 {
                     let f = fwd();
                     if f.last_move.elapsed() >= MOVE_INTERVAL {
                         f.last_move = Instant::now();
@@ -264,6 +381,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             } else if wparam == TIMER_CHECK {
                 sync_registration(hwnd);
             }
+            0
+        }
+        WM_APP_SYNC_HOOK => {
+            sync_hook();
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),

@@ -7,7 +7,9 @@
 import type { FitMode } from "../bridge";
 import { FitPass } from "./fit";
 import { ensureTarget, deleteTarget, FullscreenPass } from "./gl";
-import type { EffectPreset, FrameInfo, Pass, RenderTarget, Source, TransitionDef, TransitionInstance } from "./types";
+import { EffectStack } from "./effects/stack";
+import type { Layer } from "./effects/types";
+import type { FrameInfo, RenderTarget, Source, TransitionDef, TransitionInstance } from "./types";
 
 const COPY = /* glsl */ `#version 300 es
 precision highp float; in vec2 v_uv; out vec4 o; uniform sampler2D u_input;
@@ -15,26 +17,27 @@ void main() { o = texture(u_input, v_uv); }`;
 
 /** Media + fit + effect stack → one finished texture. */
 export class Composition {
-  private passes: Pass[] = [];
-  private scene: RenderTarget | null = null;
-  private ping: RenderTarget | null = null;
-  private pong: RenderTarget | null = null;
+  readonly stack: EffectStack;
+  /** The fitted media before effects (library previews run other presets on it). */
+  scene: RenderTarget | null = null;
   ready = false;
 
   constructor(
     readonly source: Source,
-    readonly effect: EffectPreset,
+    layers: Layer[],
     public fit: FitMode,
-  ) {}
+    requestFrame: () => void,
+  ) {
+    this.stack = new EffectStack(requestFrame);
+    this.stack.setLayers(layers);
+  }
 
   get animated() {
-    return this.source.animated || this.passes.some((p) => p.animated);
+    return this.source.animated || this.stack.animated;
   }
 
   async init(gl: WebGL2RenderingContext, requestFrame: () => void) {
     await this.source.init(gl, requestFrame);
-    this.passes = this.effect.create();
-    for (const p of this.passes) await p.init(gl);
     this.ready = true;
   }
 
@@ -44,21 +47,9 @@ export class Composition {
     const src = this.source.texture(gl, f);
     if (!src) return null;
     const { width: w, height: h } = f;
-    const resized = !this.scene || this.scene.width !== w || this.scene.height !== h;
     this.scene = ensureTarget(gl, this.scene, w, h);
     fit.draw(gl, src, this.source.width || w, this.source.height || h, this.fit, this.scene);
-    if (this.passes.length === 0) return this.scene.texture;
-
-    this.ping = ensureTarget(gl, this.ping, w, h);
-    this.pong = ensureTarget(gl, this.pong, w, h);
-    if (resized) for (const p of this.passes) p.resize?.(w, h);
-    let input = this.scene.texture;
-    this.passes.forEach((pass, i) => {
-      const output = i % 2 === 0 ? this.ping! : this.pong!;
-      pass.render(gl, { input, source: this.scene!.texture, output, frame: f });
-      input = output.texture;
-    });
-    return input;
+    return this.stack.render(gl, this.scene.texture, f, window.devicePixelRatio || 1);
   }
 
   setPaused(paused: boolean) {
@@ -67,8 +58,8 @@ export class Composition {
 
   dispose(gl: WebGL2RenderingContext) {
     this.source.dispose(gl);
-    for (const p of this.passes) p.dispose(gl);
-    for (const t of [this.scene, this.ping, this.pong]) deleteTarget(gl, t);
+    this.stack.dispose(gl);
+    deleteTarget(gl, this.scene);
   }
 }
 
@@ -95,11 +86,11 @@ export class Viewport {
     return this.incoming !== null || (this.current?.animated ?? false);
   }
 
-  /** Swap in new media/effect, arriving with `def`. */
-  async show(source: Source, effect: EffectPreset, fit: FitMode, def: TransitionDef) {
+  /** Swap in new media, arriving with `def`. */
+  async show(source: Source, layers: Layer[], fit: FitMode, def: TransitionDef) {
     const gl = this.renderer.gl;
     const gen = ++this.generation;
-    const comp = new Composition(source, effect, fit);
+    const comp = new Composition(source, layers, fit, () => this.renderer.requestFrame());
     try {
       await comp.init(gl, () => this.renderer.requestFrame());
     } catch (err) {
@@ -121,6 +112,56 @@ export class Viewport {
     this.transitionStart = performance.now();
     this.renderer.requestFrame();
     return true;
+  }
+
+  /** New effect layers, live (the mixer calls this on every change; no reload, no transition). */
+  setLayers(layers: Layer[]) {
+    this.layers = layers;
+    this.current?.stack.setLayers(layers);
+    this.incoming?.stack.setLayers(layers);
+    this.renderer.requestFrame();
+  }
+  layers: Layer[] = [];
+
+  /**
+   * The current media through another preset, as a small picture (effect library cards).
+   * Runs the stack once at full size (so cell sizes look right), then scales it down.
+   */
+  snapshot(layers: Layer[], width: number, height: number): HTMLCanvasElement | null {
+    const scene = this.current?.scene;
+    if (!scene) return null;
+    const gl = this.renderer.gl;
+    const stack = new EffectStack(() => {});
+    stack.setLayers(layers);
+    const f: FrameInfo = { time: 0, dt: 0, frame: 0, width: scene.width, height: scene.height, mouseX: -1, mouseY: -1 };
+    let canvas: HTMLCanvasElement | null = null;
+    let half: RenderTarget | null = null;
+    let small: RenderTarget | null = null;
+    try {
+      const tex = stack.render(gl, scene.texture, f, window.devicePixelRatio || 1);
+      // Two halving steps keep fine detail (ASCII glyphs) from turning into noise.
+      half = ensureTarget(gl, null, width * 2, height * 2);
+      small = ensureTarget(gl, null, width, height);
+      this.renderer.copyInto(gl, tex, half);
+      this.renderer.copyInto(gl, half.texture, small);
+      const px = new Uint8Array(width * height * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, small.framebuffer);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const img = new ImageData(width, height);
+      for (let y = 0; y < height; y++) img.data.set(px.subarray((height - 1 - y) * width * 4, (height - y) * width * 4), y * width * 4);
+      canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d")!.putImageData(img, 0, 0);
+    } catch (err) {
+      console.warn("[substrate] preview failed", err);
+    } finally {
+      stack.dispose(gl);
+      deleteTarget(gl, half);
+      deleteTarget(gl, small);
+    }
+    return canvas;
   }
 
   setFit(fit: FitMode) {
@@ -209,6 +250,11 @@ export class Renderer {
     canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
     canvas.addEventListener("webglcontextrestored", () => location.reload());
     new ResizeObserver(() => this.requestFrame()).observe(canvas);
+  }
+
+  /** Plain copy of a texture into a target (linear filtering). */
+  copyInto(gl: WebGL2RenderingContext, tex: WebGLTexture, out: RenderTarget) {
+    this.copy.draw(gl, { u_input: tex }, {}, out);
   }
 
   addViewport() {

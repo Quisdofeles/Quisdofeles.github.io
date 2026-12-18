@@ -12,6 +12,7 @@ mod sensors;
 mod settings;
 mod updates;
 mod wallpaper;
+mod weather;
 
 use settings::{FullscreenPause, Settings};
 use std::collections::HashMap;
@@ -31,6 +32,8 @@ pub struct AppState {
     pub geometry: Mutex<Vec<wallpaper::WallGeometry>>,
     /// Per wallpaper window label: does it show widgets that need system metrics?
     pub metrics_wanted: Mutex<HashMap<String, bool>>,
+    /// Per wallpaper window label: does it show the weather module?
+    pub weather_wanted: Mutex<HashMap<String, bool>>,
     pub all_paused: AtomicBool,
     pub front: AtomicBool,
     pub tx: Mutex<Sender<wallpaper::Command>>,
@@ -38,6 +41,7 @@ pub struct AppState {
     pub update_item: MenuItem<Wry>,
     pause_item: MenuItem<Wry>,
     autostart_item: CheckMenuItem<Wry>,
+    ring_item: CheckMenuItem<Wry>,
     mode_items: Vec<(FullscreenPause, CheckMenuItem<Wry>)>,
 }
 
@@ -74,7 +78,12 @@ fn save_ui_config(app: AppHandle, section: String, key: String, value: serde_jso
         if !sec.is_object() {
             *sec = serde_json::json!({});
         }
-        sec.as_object_mut().unwrap().insert(key, value);
+        // null deletes (e.g. a deleted effect preset).
+        if value.is_null() {
+            sec.as_object_mut().unwrap().remove(&key);
+        } else {
+            sec.as_object_mut().unwrap().insert(key, value);
+        }
     });
     // Other windows may show the same media (fit changes) — let them refresh.
     let _ = app.emit("substrate:config", ());
@@ -89,6 +98,37 @@ fn set_span(app: AppHandle, span: bool) {
 #[tauri::command]
 fn toggle_front(state: tauri::State<AppState>) {
     state.send(wallpaper::Command::ToggleFront);
+}
+
+/// The effect mixer brings its own wallpaper window in front of all windows (so it can take
+/// typing) and sends it back behind the icons when it closes.
+#[tauri::command]
+fn set_front(window: WebviewWindow, state: tauri::State<AppState>, front: bool) {
+    state.send(wallpaper::Command::SetFront { label: window.label().to_string(), front });
+}
+
+/// Module edit mode on this wallpaper window: drags on it go to the page, not to Explorer.
+#[tauri::command]
+fn set_edit_mode(window: WebviewWindow, on: bool) {
+    if let Ok(h) = window.hwnd() {
+        input::set_editing(h.0 as desktop::Hwnd, on);
+    }
+}
+
+#[tauri::command]
+fn set_weather_wanted(window: WebviewWindow, state: tauri::State<AppState>, wanted: bool) {
+    if let Ok(mut m) = state.weather_wanted.lock() {
+        m.insert(window.label().to_string(), wanted);
+    }
+    if wanted {
+        weather::poke();
+    }
+}
+
+/// The last weather reading (None until the first one arrives).
+#[tauri::command]
+fn get_weather() -> Option<weather::Weather> {
+    weather::latest()
 }
 
 #[tauri::command]
@@ -128,10 +168,16 @@ fn sync_menu(app: &AppHandle) {
         let _ = item.set_checked(*mode == s.fullscreen_pause);
     }
     let _ = state.autostart_item.set_checked(app.autolaunch().is_enabled().unwrap_or(false));
+    let _ = state.ring_item.set_checked(ring_on(&s));
     if let Some(tray) = app.tray_by_id("main") {
         let tip = if s.paused { "Substrate:. (paused)" } else { "Substrate:." };
         let _ = tray.set_tooltip(Some(tip));
     }
+}
+
+/// The light ring around the screen edge (a wallpaper look setting, off by default).
+fn ring_on(s: &Settings) -> bool {
+    s.ui.get("ring").and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 fn update_settings(app: &AppHandle, f: impl FnOnce(&mut Settings)) {
@@ -156,6 +202,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let mode_one = CheckMenuItem::with_id(app, "mode-one", "Pause only that monitor", true, false, None::<&str>)?;
     let mode_never = CheckMenuItem::with_id(app, "mode-never", "Keep running", true, false, None::<&str>)?;
     let modes = Submenu::with_items(app, "When a game is fullscreen", true, &[&mode_all, &mode_one, &mode_never])?;
+    let ring = CheckMenuItem::with_id(app, "ring", "Light ring around the screen", true, false, None::<&str>)?;
     let folder = MenuItem::with_id(app, "folder", "Open media folder", true, None::<&str>)?;
     let autostart = CheckMenuItem::with_id(app, "autostart", "Start with Windows", true, false, None::<&str>)?;
     let update = MenuItem::with_id(app, "update", updates::idle_label(), true, None::<&str>)?;
@@ -164,7 +211,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &title, &sep()?, &front, &pause, &modes, &folder, &sep()?, &autostart, &update, &sep()?, &quit,
+            &title, &sep()?, &front, &pause, &modes, &ring, &folder, &sep()?, &autostart, &update, &sep()?, &quit,
         ],
     )?;
 
@@ -174,6 +221,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         walls: Mutex::new(HashMap::new()),
         geometry: Mutex::new(Vec::new()),
         metrics_wanted: Mutex::new(HashMap::new()),
+        weather_wanted: Mutex::new(HashMap::new()),
         all_paused: AtomicBool::new(false),
         front: AtomicBool::new(false),
         tx: Mutex::new(tx),
@@ -181,6 +229,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         update_item: update,
         pause_item: pause,
         autostart_item: autostart,
+        ring_item: ring,
         mode_items: vec![
             (FullscreenPause::AllMonitors, mode_all),
             (FullscreenPause::ThatMonitor, mode_one),
@@ -199,6 +248,16 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             "mode-all" => update_settings(app, |s| s.fullscreen_pause = FullscreenPause::AllMonitors),
             "mode-one" => update_settings(app, |s| s.fullscreen_pause = FullscreenPause::ThatMonitor),
             "mode-never" => update_settings(app, |s| s.fullscreen_pause = FullscreenPause::Never),
+            "ring" => {
+                update_settings(app, |s| {
+                    let on = !ring_on(s);
+                    if !s.ui.is_object() {
+                        s.ui = serde_json::json!({});
+                    }
+                    s.ui.as_object_mut().unwrap().insert("ring".into(), serde_json::json!(on));
+                });
+                let _ = app.emit("substrate:config", ());
+            }
             "folder" => {
                 let _ = std::process::Command::new("explorer").arg(media::media_dir()).spawn();
             }
@@ -219,6 +278,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     wallpaper::spawn(handle.clone(), rx);
     input::spawn(handle.clone());
     metrics::spawn(handle.clone());
+    weather::spawn(handle.clone());
     Ok(())
 }
 
@@ -273,6 +333,10 @@ pub fn run() {
             set_span,
             toggle_front,
             set_metrics_wanted,
+            set_front,
+            set_edit_mode,
+            set_weather_wanted,
+            get_weather,
             enable_cpu_temp,
             media::list_media,
             media::save_thumb,

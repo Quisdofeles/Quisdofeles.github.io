@@ -1,0 +1,91 @@
+# Substrate:. — notes for Claude
+
+A live wallpaper for Windows (Tauri 2 + WebGL2). It sits behind the desktop icons on every
+monitor and is controlled by clicking directly on the wallpaper. Read README.md for the file
+map and how to run/release. This file holds the rules that aren't obvious from the code.
+
+## Design system (locked — match it exactly, don't improvise)
+
+- **Grayscale UI only.** White, grays, black. No colour anywhere in the UI; the wallpaper is
+  the only colour on screen. (Effect settings may produce colour — that's wallpaper, not UI.)
+- **Two fonts.**
+  - Thuast (`src/assets/fonts/Thuast.otf`, demo licence from Glyphstyle): ONLY big numbers
+    and the wordmark — date number, month, time, temperature, stat values, `SUBSTRATE:.`.
+  - Share Tech Mono (`@fontsource/share-tech-mono`): everything else.
+- **Size contrast is the look**: huge display numbers next to tiny (13px) mono labels.
+  Nothing medium-sized.
+- **Terminal text.** Every small label reads like code: lowercase, snake_case, programming
+  symbols dimmer (`--ink-sym`, 38% white) than words (`--ink-word`, 66% white). Always build
+  labels with `term()` / `setTerm()` from `src/ui/term.ts`, never plain text.
+  Examples: `// thursday`, `> local_time`, `[pm]`, `@shiremanstown_`, `~ partly_cloudy`,
+  `hi:38° | lo:27°`, `// system.monitor [live]`.
+- **Commands.** Buttons read like commands: `./effects`; the active/open one reads `> effects`.
+  Option chips show the chosen one in brackets: `[classic]`. Toggles: `[x] invert` / `[ ] invert`.
+- **Smoky glass** (`.glass` in styles.css) on every card and panel:
+  - background `rgba(12,12,14,.46)`, `backdrop-filter: blur(var(--glass-blur)) saturate(140%)`
+  - `--glass-blur` = 0.45 × the ASCII cell width in CSS px when an ASCII layer is on
+    (so glyphs behind glass stay distinct but unreadable), else 1.5px. Set in `main.ts → setGlassBlur`.
+  - 1px rim from a masked gradient (not a border): bright top-left and bottom-right, faint between.
+  - inset top highlight `0 1px 0 rgba(255,255,255,.22)`, shadow `0 20px 44px rgba(0,0,0,.40)`.
+  - radius 22px on cards, 19px on the control pill.
+  - Blur must only exist while visible (hidden things use `visibility:hidden` or are removed).
+- **Light ring** around the screen edge: a tray setting, OFF by default (`ui.ring`).
+- The design reference is the screenshot the user designed in chat: wordmark top left (no
+  card), date tile + clock + weather top right, system monitor bottom left.
+
+## Interaction rules
+
+- **Click-only everywhere, except the effect mixer.** The mixer is the only place typing is
+  allowed: opening it brings that monitor's wallpaper window in front of all apps
+  (`api.setFront(true)` → `Command::SetFront`), closing sends it back behind the icons.
+- Control pill: bottom centre of each monitor, hidden until the mouse comes within ~110px of
+  the bottom edge. Order: `./media ./effects ./modules`. No transition button (parked).
+- Media switcher (coverflow): behaviour unchanged since v0.3; only restyled. Middle-click
+  also opens it.
+- Module edit mode: faint dot grid (24px), drag modules (snap, no overlap), `x` removes,
+  `> done` exits. Drag works behind the icons because Rust installs a low-level mouse hook
+  only while editing (`src-tauri/src/input.rs`), handing the left button to the page instead
+  of Explorer (no selection rectangle).
+
+## What's shared and what's per monitor
+
+- Shared by all monitors: media, fit, effect preset (`ui.monitors.all`).
+- Per monitor: module layout (`ui.modules[<monitor key>]`, never `span:` keys).
+- Stretch fit spans one window across all monitors; the effect is then one image.
+
+## Effects (`src/render/effects/`)
+
+- A preset is a stack of layers; a layer = effect id + on/off + opacity + blend
+  (normal/add/screen/multiply/overlay) + params. Presets are plain JSON in `ui.presets`.
+- **Every setting must stay animatable**: ranges are numbers, colours `#rrggbb`, selects are
+  option strings, toggles booleans. Transitions (parked) will animate these later — don't
+  add settings that can't be interpolated or stepped.
+- Adding an effect = one new file in `fx/` default-exporting an `EffectDef`
+  (`lib/simple.ts → singlePass` for one-shader effects). The registry and the mixer pick it
+  up automatically. Size settings are CSS px (multiply by `ctx.dpr`).
+- Starter presets (`src/effects/presets.ts`) are copied in once (`ui.flags.presetsSeeded`),
+  then they're ordinary user presets.
+- The mixer edits a draft live on the wallpaper; nothing is saved until `> save`.
+
+## Modules (`src/modules/`)
+
+- No customisation: add, remove, move. Fixed size in grid units (24px, 16px gutters).
+- Adding a module = one file in `list/` default-exporting a `ModuleDef`.
+- Starters: wordmark 9×2, date_tile 7×7, clock 13×7, weather 20×5, system_monitor 17×11.
+- Metrics and weather are only fetched while a module needs them and the wallpaper runs.
+- Weather (`src-tauri/src/weather.rs`): Windows location → else IP location (BigDataCloud
+  keyless client endpoint, also gives the city name) → Open-Meteo, °F, every 15 min.
+
+## Not built yet (parked)
+
+Transitions UI (the crossfade still runs on media switches), modules beyond the starters.
+
+## Working on it
+
+- Test on both monitors. Dev runs share the real settings file
+  (`%APPDATA%\io.github.quisdofeles.substrate\settings.json`): back it up before testing.
+- A dev build can't run next to the installed copy (single-instance); ask before quitting it.
+- `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 npx tauri dev` lets you
+  screenshot and drive the wallpaper pages over the DevTools protocol.
+- Release: `scripts/release.ps1 <version>` (see README). The user wants releases after major
+  changes without being asked.

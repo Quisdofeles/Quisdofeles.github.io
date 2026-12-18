@@ -1,11 +1,12 @@
-// The media switcher: a 3D coverflow carousel in dark glass, floating over the viewport.
+// The media switcher: a 3D coverflow carousel of smoky glass cards, floating over the viewport.
 // The media keeps playing full size underneath; the backdrop blur exists only while open.
 //
 // Scroll or click a side card to spin. Click the centre card to apply. Click empty space to close.
 import { api, fileUrl, mediaUrl, type FitMode, type MediaItem } from "../bridge";
 import { makeThumb, subtitle } from "../media/library";
 import { FIT_MODES } from "../render/fit";
-import type { Rect } from "./layout";
+import type { Rect } from "../modules/layout";
+import { setTerm, termHtml } from "./term";
 
 export interface SwitcherHost {
   /** Area to cover (CSS px, relative to the overlay root). */
@@ -47,7 +48,7 @@ export class Switcher {
     el.innerHTML = `<div class="backdrop"></div>`;
     this.rail.className = "rail";
     this.caption.className = "caption";
-    this.fits.className = "fits";
+    this.fits.className = "fits glass pill";
     el.append(this.rail, this.caption, this.fits);
     this.root.append(el);
 
@@ -80,7 +81,7 @@ export class Switcher {
       card.className = "card" + (item === ADD ? " add" : "");
       Object.assign(card.style, { width: `${w}px`, height: `${h}px`, marginLeft: `${-w / 2}px`, marginTop: `${-h / 2 - 30}px` });
       if (item === ADD) {
-        card.innerHTML = `<div class="placeholder"><div><span>+</span>add media</div></div>`;
+        card.innerHTML = `<div class="placeholder"><span class="t">${termHtml("+ add_media")}</span></div>`;
       } else {
         this.fillCard(card, item);
       }
@@ -99,8 +100,8 @@ export class Switcher {
       this.rail.append(card);
       this.cards.push(card);
     });
-    this.caption.style.top = `calc(50% + ${h / 2 - 10}px)`;
-    this.fits.style.top = `calc(50% + ${h / 2 + 56}px)`;
+    this.caption.style.top = `calc(50% + ${h / 2 - 6}px)`;
+    this.fits.style.top = `calc(50% + ${h / 2 + 62}px)`;
     this.layout();
   }
 
@@ -108,7 +109,7 @@ export class Switcher {
     if (item.thumb) {
       card.innerHTML = `<img src="${fileUrl(item.thumb)}" alt="">`;
     } else {
-      card.innerHTML = `<div class="placeholder">${item.kind}</div>`;
+      card.innerHTML = `<div class="placeholder"><span class="t">${termHtml(`// ${item.kind}`)}</span></div>`;
     }
   }
 
@@ -174,20 +175,21 @@ export class Switcher {
   private updateCaption() {
     const item = this.items[this.index];
     if (!item) {
-      this.caption.innerHTML = `<div class="name">Add media</div><div class="sub">images │ videos │ shaders │ 3d scenes</div>`;
+      this.caption.innerHTML = `<div class="name t">${termHtml("> add_media")}</div><div class="sub t">${termHtml("images | videos | shaders | 3d_scenes")}</div>`;
       this.fits.style.display = "none";
       return;
     }
-    this.caption.innerHTML = `<div class="name"></div><div class="sub"></div>`;
-    this.caption.querySelector(".name")!.textContent = item.name;
-    this.caption.querySelector(".sub")!.textContent = subtitle(item);
+    this.caption.innerHTML = `<div class="name t"></div><div class="sub t"></div>`;
+    setTerm(this.caption.querySelector<HTMLElement>(".name")!, `> ${item.name}`);
+    setTerm(this.caption.querySelector<HTMLElement>(".sub")!, subtitle(item));
     // Fit choice for this media (saved per media).
     this.fits.style.display = "flex";
     this.fits.innerHTML = "";
     const current = this.host.fitFor(item.id);
     for (const f of FIT_MODES) {
       const b = document.createElement("button");
-      b.textContent = f.name;
+      b.className = "cmd t";
+      setTerm(b, f.id === current ? `> ${f.id}` : `./${f.id}`);
       b.classList.toggle("on", f.id === current);
       b.addEventListener("click", (e) => {
         e.stopPropagation();

@@ -3,9 +3,9 @@
 // Per viewport, every frame:
 //
 //   Source (image / video / shader / scene)  → texture
-//      │  Fit pass (fill, fit, fit+blur, stretch, original) → viewport-sized "scene"
+//      │  Fit pass (fill, fit, stretch) → viewport-sized "scene"
 //      ▼
-//   Effect preset = stack of Passes (ASCII, LED matrix, ...) → "composition" result
+//   Effect preset = stack of layers (./effects/stack.ts)  → "composition" result
 //      │
 //      ▼
 //   Transition (outgoing composition, incoming composition, progress) → screen
@@ -54,35 +54,6 @@ export interface Source {
   /** Viewport paused/resumed (stop video decoding etc.). */
   setPaused(paused: boolean): void;
   dispose(gl: WebGL2RenderingContext): void;
-}
-
-/** Context handed to each effect pass. */
-export interface PassContext {
-  /** Output of the previous pass (or the fitted source for the first pass). */
-  input: WebGLTexture;
-  /** The fitted source, untouched: lets later passes composite with the original (glow etc.). */
-  source: WebGLTexture;
-  output: RenderTarget;
-  frame: FrameInfo;
-}
-
-/** One GPU shader pass in an effect stack. */
-export interface Pass {
-  readonly name: string;
-  /** Changes over time on its own (needs continuous frames even for a still image). */
-  readonly animated: boolean;
-  init(gl: WebGL2RenderingContext): void | Promise<void>;
-  resize?(width: number, height: number): void;
-  render(gl: WebGL2RenderingContext, ctx: PassContext): void;
-  dispose(gl: WebGL2RenderingContext): void;
-}
-
-/** An effect the user can pick: a named stack of passes. */
-export interface EffectPreset {
-  id: string;
-  name: string;
-  description?: string;
-  create(): Pass[];
 }
 
 /** Context handed to a transition each frame. */

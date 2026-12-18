@@ -2,6 +2,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import type { Preset } from "./render/effects/types";
 import type { MediaKind } from "./render/types";
 
 export interface MonitorArea {
@@ -48,17 +49,44 @@ export interface Metrics {
 
 export type FitMode = "fill" | "fit" | "stretch";
 
-/** Saved choices for one viewport (and/or the frame of one monitor). */
+/** The setup every monitor shares (key "all" in UiConfig.monitors). */
 export interface ViewConfig {
   media?: string | null;
+  /** Effect preset id ("" = no effect). */
   effect?: string;
+  /** Parked: transitions aren't picked in the UI right now; media switches crossfade. */
   transition?: string;
+  /** Before v0.4: frame-slot widgets. Kept only so older versions still read their settings. */
   widgets?: Record<string, string>;
+}
+
+/** A module on a monitor, in grid units from the top-left of the monitor's work area. */
+export interface PlacedModule {
+  id: string;
+  x: number;
+  y: number;
+}
+
+export interface Weather {
+  temp: number;
+  hi: number | null;
+  lo: number | null;
+  code: number;
+  isDay: boolean;
+  city: string;
+  source: "windows" | "ip";
 }
 
 export interface UiConfig {
   monitors: Record<string, ViewConfig>;
   fit: Record<string, FitMode>;
+  /** Effect presets by id. */
+  presets: Record<string, Preset>;
+  /** Module layout per monitor key (never "span:..."). */
+  modules: Record<string, PlacedModule[]>;
+  flags: Record<string, boolean>;
+  /** Light ring around the screen edge (tray setting, off by default). */
+  ring: boolean;
 }
 
 export const fileUrl = (path: string) => convertFileSrc(path);
@@ -71,12 +99,28 @@ export const api = {
   ready: () => invoke<WallInfo | null>("wallpaper_ready"),
   getConfig: async (): Promise<UiConfig> => {
     const c = await invoke<Partial<UiConfig> | null>("get_ui_config");
-    return { monitors: c?.monitors ?? {}, fit: c?.fit ?? {} };
+    return {
+      monitors: c?.monitors ?? {},
+      fit: c?.fit ?? {},
+      presets: c?.presets ?? {},
+      modules: c?.modules ?? {},
+      flags: c?.flags ?? {},
+      ring: c?.ring === true,
+    };
   },
+  /** Save one entry of a section (null deletes it). Every window hears substrate:config. */
+  saveUi: (section: "presets" | "modules" | "flags", key: string, value: unknown) =>
+    invoke("save_ui_config", { section, key, value: value ?? null }),
   saveView: (key: string, value: ViewConfig) => invoke("save_ui_config", { section: "monitors", key, value }),
   saveFit: (media: string, fit: FitMode) => invoke("save_ui_config", { section: "fit", key: media, value: fit }),
   setSpan: (span: boolean) => invoke("set_span", { span }),
   toggleFront: () => invoke("toggle_front"),
+  /** This window only: in front of all apps (mixer typing) or back behind the icons. */
+  setFront: (front: boolean) => invoke("set_front", { front }),
+  /** Module edit mode: drags on this wallpaper go to the page instead of Explorer. */
+  setEditMode: (on: boolean) => invoke("set_edit_mode", { on }),
+  setWeatherWanted: (wanted: boolean) => invoke("set_weather_wanted", { wanted }),
+  getWeather: () => invoke<Weather | null>("get_weather"),
   setMetricsWanted: (wanted: boolean) => invoke("set_metrics_wanted", { wanted }),
   enableCpuTemp: () => invoke<boolean>("enable_cpu_temp"),
   listMedia: () => invoke<MediaItem[]>("list_media"),
@@ -91,7 +135,9 @@ export const events = {
   /** Mouse wheel over the desktop, forwarded by the app (physical px in this window). */
   onWheel: (cb: (w: { x: number; y: number; delta: number }) => void) =>
     getCurrentWebviewWindow().listen<{ x: number; y: number; delta: number }>("substrate:wheel", (e) => cb(e.payload)),
-  onFront: (cb: (front: boolean) => void) => listen<boolean>("substrate:front", (e) => cb(e.payload)),
+  onFront: (cb: (front: boolean) => void) =>
+    getCurrentWebviewWindow().listen<boolean>("substrate:front", (e) => cb(e.payload)),
+  onWeather: (cb: (w: Weather) => void) => listen<Weather>("substrate:weather", (e) => cb(e.payload)),
   onMetrics: (cb: (m: Metrics) => void) => listen<Metrics>("substrate:metrics", (e) => cb(e.payload)),
   onConfig: (cb: () => void) => listen("substrate:config", () => cb()),
 };

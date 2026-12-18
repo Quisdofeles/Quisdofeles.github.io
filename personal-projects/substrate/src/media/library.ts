@@ -6,21 +6,22 @@ import { wrapShader } from "../render/sources/shader";
 
 const THUMB_W = 480;
 
+/** One line of terminal text under the centre card: "// video | 0:32 | 1920x1080". */
 export function subtitle(item: MediaItem): string {
   const m = item.meta ?? {};
-  const size = m.width && m.height ? ` │ ${m.width}×${m.height}` : "";
+  const size = m.width && m.height ? ` | ${m.width}x${m.height}` : "";
   switch (item.kind) {
     case "video": {
       const d = m.duration ?? 0;
-      const len = d ? ` │ ${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, "0")}` : "";
-      return `video${len}${size}`;
+      const len = d ? ` | ${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, "0")}` : "";
+      return `// video${len}${size}`;
     }
     case "image":
-      return `image${size}`;
+      return `// image${size}`;
     case "shader":
-      return "shader │ live";
+      return "// shader | live";
     case "scene":
-      return "3d scene │ live";
+      return "// 3d_scene | live";
   }
 }
 

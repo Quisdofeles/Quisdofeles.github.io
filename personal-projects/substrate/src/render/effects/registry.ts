@@ -1,26 +1,31 @@
-// The effects library: presets the user picks on the wallpaper.
-// An effect preset is a stack of GPU passes (see ../types.ts → Pass) applied to the media.
-//
-// Adding an effect: write a Pass (a FullscreenPass with your fragment shader is usually
-// enough), then add a preset here. Coming next:
-// - ASCII: one pass using ./lib/glyphAtlas.ts — per cell, pick a glyph by brightness and
-//   tint it with the source colour. Cell size is a uniform, so it can be animated.
-// - LED dot matrix: pass 1 draws round dots on a dark grid; pass 2-3 blur them (glow);
-//   pass 4 adds the glow back over the dots (uses ctx.source / previous outputs).
-import type { EffectPreset } from "../types";
-import { PassThrough } from "./passthrough";
+// Every effect in ./fx/ (one file each, default export = EffectDef), collected at build time.
+// Adding an effect is just adding a file there.
+import type { EffectDef, Layer, Params } from "./types";
 
-export const EFFECTS: EffectPreset[] = [
-  {
-    id: "clean",
-    name: "Clean",
-    description: "No effect: the media as it is (placeholder pass-through).",
-    create: () => [new PassThrough()],
-  },
-];
+const modules = import.meta.glob<{ default: EffectDef }>("./fx/*.ts", { eager: true });
 
-export const DEFAULT_EFFECT = "clean";
+export const EFFECTS: EffectDef[] = Object.values(modules)
+  .map((m) => m.default)
+  .sort((a, b) => a.order - b.order);
 
-export function findEffect(id: string | undefined): EffectPreset {
-  return EFFECTS.find((e) => e.id === id) ?? EFFECTS.find((e) => e.id === DEFAULT_EFFECT)!;
+export function findEffect(id: string): EffectDef | undefined {
+  return EFFECTS.find((e) => e.id === id);
+}
+
+/** Every setting of an effect at its default. */
+export function defaultParams(def: EffectDef): Params {
+  return Object.fromEntries(def.params.map((p) => [p.key, p.default]));
+}
+
+/** Settings with defaults filled in for anything missing (older presets, new settings). */
+export function withDefaults(def: EffectDef, p: Params): Params {
+  return { ...defaultParams(def), ...p };
+}
+
+let seq = 0;
+export const newLayerId = () => `l${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+export function newLayer(effect: string): Layer {
+  const def = findEffect(effect)!;
+  return { id: newLayerId(), effect, enabled: true, opacity: 1, blend: "normal", params: defaultParams(def) };
 }

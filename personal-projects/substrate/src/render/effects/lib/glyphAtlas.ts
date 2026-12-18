@@ -1,50 +1,68 @@
-// Glyph atlas for ASCII-style effects and transitions.
+// Glyph atlas for ASCII-style effects.
 //
-// Renders a row of characters (ordered dark → bright) into a texture once. An ASCII
-// shader then, per cell: samples the source colour, picks a glyph by brightness, looks up
-// the glyph's pixel in the atlas, and tints it with the source colour.
+// Draws a set of characters into one texture row, once. Characters are sorted by how much
+// ink they have (emptiest first), so ANY set — including one typed in the mixer — maps
+// dark → bright correctly. The ASCII shader then picks a glyph per cell by brightness:
 //
-//   const atlas = createGlyphAtlas(gl, { chars: " .:-=+*#%@", cell: 32 });
-//   // shader: uniform sampler2D u_atlas; uniform float u_glyphCount; ...
-//   //   float index = floor(luma * (u_glyphCount - 1.0) + 0.5);
-//   //   vec2 atlasUV = vec2((index + cellUV.x) / u_glyphCount, cellUV.y);
+//   float index = floor(level * (u_count - 1.0) + 0.5);
+//   vec2 atlasUV = vec2((index + cellUV.x) / u_count, cellUV.y);
 
 export interface GlyphAtlas {
   texture: WebGLTexture;
-  /** Number of glyphs (laid out left → right in a single row). */
+  /** Number of glyphs (laid out left → right in a single row, emptiest first). */
   count: number;
-  /** Cell size in atlas pixels. */
-  cell: number;
   dispose(gl: WebGL2RenderingContext): void;
 }
 
 export interface GlyphAtlasOptions {
-  /** Characters ordered from darkest (emptiest) to brightest (fullest). */
   chars: string;
-  /** Cell size in pixels (square). Larger = crisper when cells are drawn big. */
-  cell?: number;
-  font?: string;
+  /** CSS font family list. */
+  family: string;
+  /** Cell height ÷ width. */
+  aspect: number;
 }
 
+const CELL_W = 40;
+
 export function createGlyphAtlas(gl: WebGL2RenderingContext, opts: GlyphAtlasOptions): GlyphAtlas {
-  const chars = [...opts.chars];
-  const cell = opts.cell ?? 32;
+  // Unique characters, always with a blank first.
+  const unique = [...new Set([" ", ...opts.chars])];
+  const cellW = CELL_W;
+  const cellH = Math.round(CELL_W * opts.aspect);
   const canvas = document.createElement("canvas");
-  canvas.width = cell * chars.length;
-  canvas.height = cell;
-  const ctx = canvas.getContext("2d")!;
+  canvas.width = cellW * unique.length;
+  canvas.height = cellH;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = "#fff";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = opts.font ?? `${Math.round(cell * 0.9)}px "Cascadia Mono", Consolas, monospace`;
-  chars.forEach((c, i) => ctx.fillText(c, i * cell + cell / 2, cell / 2 + cell * 0.04));
+  // Fit the glyph to the cell: as tall as the cell allows, but never wider than it.
+  const size = Math.min(cellH * 0.86, cellW * 1.55);
+  ctx.font = `${Math.round(size)}px ${opts.family}`;
+  unique.forEach((c, i) => ctx.fillText(c, i * cellW + cellW / 2, cellH / 2 + size * 0.04));
+
+  // Ink per glyph → order emptiest → fullest.
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const ink = unique.map((_, i) => {
+    let sum = 0;
+    for (let y = 0; y < cellH; y += 2)
+      for (let x = 0; x < cellW; x += 2) sum += data[(y * canvas.width + i * cellW + x) * 4];
+    return sum;
+  });
+  const order = unique.map((_, i) => i).sort((a, b) => ink[a] - ink[b]);
+
+  const sorted = document.createElement("canvas");
+  sorted.width = canvas.width;
+  sorted.height = canvas.height;
+  const sctx = sorted.getContext("2d")!;
+  order.forEach((from, to) => sctx.drawImage(canvas, from * cellW, 0, cellW, cellH, to * cellW, 0, cellW, cellH));
 
   const texture = gl.createTexture()!;
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, sorted);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -53,10 +71,5 @@ export function createGlyphAtlas(gl: WebGL2RenderingContext, opts: GlyphAtlasOpt
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindTexture(gl.TEXTURE_2D, null);
 
-  return {
-    texture,
-    count: chars.length,
-    cell,
-    dispose: (g) => g.deleteTexture(texture),
-  };
+  return { texture, count: unique.length, dispose: (g) => g.deleteTexture(texture) };
 }

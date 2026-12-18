@@ -1,21 +1,28 @@
 // Entry point for one wallpaper window.
 //
 // A window covers one monitor (or every monitor in span mode). It has:
-// - one viewport (the media, with its effect and transition), drawn on the canvas;
-// - one frame per monitor (widget slots + controls), floating over the canvas;
-// - overlays (switcher, pickers) that float over the viewport and never move the media.
+// - one viewport (the media through its effect preset), drawn on the canvas;
+// - per monitor: its modules (own layout per monitor) and the control pill;
+// - overlays (media switcher, effect library, mixer, module library) that float over the
+//   viewport and never move the media.
+//
+// Shared by every monitor: media and effect preset. Per monitor: module layout.
+import "@fontsource/share-tech-mono/400.css";
 import "./ui/styles.css";
-import { api, events, type FitMode, type MediaItem, type Metrics, type UiConfig, type ViewConfig, type WallInfo } from "./bridge";
+import { api, events, type FitMode, type MediaItem, type Metrics, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
+import { clonePreset, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
+import { ModuleLayer } from "./modules/host";
+import { defaultLayout, gridFor, type Rect } from "./modules/layout";
 import { Renderer, type Viewport } from "./render/compositor";
+import type { Layer, Preset } from "./render/effects/types";
 import { createContext } from "./render/gl";
 import { createSource } from "./render/sources";
-import { EFFECTS, findEffect, DEFAULT_EFFECT } from "./render/effects/registry";
-import { TRANSITIONS, findTransition, DEFAULT_TRANSITION } from "./render/transitions/registry";
-import "@fontsource-variable/martian-mono/wdth.css";
-import { FRAME, SLOTS, SLOT_NAMES, type Rect, type SlotId } from "./ui/layout";
-import { openPanel } from "./ui/panel";
+import { TRANSITIONS, findTransition } from "./render/transitions/registry";
+import { EffectsLibrary, ModulesLibrary } from "./ui/libraries";
+import { Mixer } from "./ui/mixer";
+import { Pill, type PillKind } from "./ui/pill";
 import { Switcher } from "./ui/switcher";
-import { WIDGETS, findWidget, upgradeWidgets, type WidgetInstance } from "./widgets/registry";
+import { cmd, term } from "./ui/term";
 
 const canvas = document.getElementById("stage") as HTMLCanvasElement;
 const uiRoot = document.getElementById("ui")!;
@@ -58,29 +65,39 @@ window.addEventListener("contextmenu", (e) => e.preventDefault());
 
 /** Settings key of the one setup all monitors share. */
 const SHARED = "all";
+/** Glass blur when no ASCII layer is on, and the share of the ASCII cell width otherwise. */
+const BASE_BLUR = 1.5;
+const BLUR_PER_CELL = 0.45;
 
 interface Area {
+  /** Monitor key (never "span:..."): module layouts follow the monitor, span mode or not. */
   key: string;
   rect: Rect; // CSS px, window coordinates
   el: HTMLElement;
-  slots: Map<SlotId, HTMLElement>;
-  widgets: Map<SlotId, WidgetInstance>;
+  pill: Pill;
+  modules: ModuleLayer;
   hint: HTMLElement;
   chip: HTMLElement | null;
+}
+
+interface OpenPanel {
+  kind: PillKind;
+  area: Area;
+  close(): void;
 }
 
 class Wall {
   private renderer: Renderer;
   private viewport: Viewport;
   private areas: Area[] = [];
-  private config: UiConfig = { monitors: {}, fit: {} };
+  private config!: UiConfig;
   private media: MediaItem[] = [];
-  private editing = false;
-  private switcherOpen = false;
   private metrics: Metrics | null = null;
-  /** What this window is currently showing, to notice changes made on another monitor. */
-  private shown = { media: null as string | null, effect: "" };
-  private shownWidgets = "";
+  private weather: Weather | null = null;
+  private panel: OpenPanel | null = null;
+  private mixer: Mixer | null = null;
+  /** What this window is showing, to notice changes made on another monitor. */
+  private shown = { media: null as string | null, effect: "", layers: "" };
 
   constructor(private info: WallInfo) {
     this.renderer = new Renderer(canvas, createContext(canvas));
@@ -88,8 +105,6 @@ class Wall {
   }
 
   // ---------- config ----------
-  // Every monitor mirrors one shared setup (media, effect, transition, widgets).
-  // A media set to Stretch spans all monitors instead (see syncSpan).
   private view(): ViewConfig {
     const all = this.config.monitors;
     if (!all[SHARED]) {
@@ -97,19 +112,24 @@ class Wall {
       // one. Every window makes the same pick, so they agree before anything is saved.
       const keys = Object.keys(all).sort();
       const old = keys.map((k) => all[k]).find((v) => v?.media) ?? (keys.length ? all[keys[0]] : undefined);
-      all[SHARED] = old
-        ? structuredClone(old)
-        : { media: null, effect: DEFAULT_EFFECT, transition: DEFAULT_TRANSITION, widgets: { "top-left": "brand", "bottom-left": "system" } };
+      all[SHARED] = old ? structuredClone(old) : { media: null, effect: "" };
     }
-    upgradeWidgets((all[SHARED].widgets ??= {})); // old one-number widgets become System data
-    return all[SHARED];
+    const v = all[SHARED];
+    if (v.effect === "clean" || (v.effect && !this.config.presets[v.effect])) v.effect = ""; // gone, or the old placeholder
+    return v;
   }
   private saveView() {
     void api.saveView(SHARED, this.view());
   }
   private fitFor(id: string): FitMode {
     const f = this.config.fit[id];
-    return f === "fit" || f === "stretch" ? f : "fill"; // older choices (fit + blur, original) become fill
+    return f === "fit" || f === "stretch" ? f : "fill";
+  }
+  private presets(): Preset[] {
+    return sortPresets(this.config.presets);
+  }
+  private layersFor(id: string | undefined): Layer[] {
+    return (id && this.config.presets[id]?.layers) || [];
   }
 
   /** Stretch = one picture across every monitor; anything else = monitors mirror each other. */
@@ -119,15 +139,31 @@ class Wall {
     if (want !== this.info.span) void api.setSpan(want);
   }
 
+  /** The starter presets are copied in once; after that they're the user's to change. */
+  private async seedPresets() {
+    if (this.config.flags.presetsSeeded) return;
+    for (const p of starterPresets()) {
+      if (!this.config.presets[p.id]) {
+        this.config.presets[p.id] = p;
+        await api.saveUi("presets", p.id, p);
+      }
+    }
+    this.config.flags.presetsSeeded = true;
+    await api.saveUi("flags", "presetsSeeded", true);
+  }
+
   async start() {
     const dpr = window.devicePixelRatio || 1;
     [this.config, this.media] = await Promise.all([api.getConfig(), api.listMedia()]);
+    await this.seedPresets();
 
     // The media fills the whole window (full bleed, under the taskbar too, like any wallpaper);
-    // each monitor's frame floats over it inside that monitor's work area.
+    // each monitor's modules and pill float over it inside that monitor's work area.
     const rects = this.info.monitors.map((m) => ({ x: m.x / dpr, y: m.y / dpr, width: m.width / dpr, height: m.height / dpr }));
     this.viewport.rect = { x: 0, y: 0, width: Math.round(canvas.clientWidth * dpr), height: Math.round(canvas.clientHeight * dpr) };
-    this.info.monitors.forEach((m, i) => this.buildArea(m.key, rects[i]));
+    this.info.monitors.forEach((m, i) => this.buildArea(m.key.replace(/^span:/, ""), rects[i]));
+    this.syncNeeds();
+    this.applyRing();
 
     // Pointer position for shaders (iMouse), in viewport device px with origin bottom-left.
     window.addEventListener("mousemove", (e) => {
@@ -146,125 +182,123 @@ class Wall {
       const target = document.elementFromPoint(cx, cy) ?? document.body;
       target.dispatchEvent(new WheelEvent("wheel", { deltaY: -delta, deltaMode: 0, clientX: cx, clientY: cy, bubbles: true }));
     });
-    await events.onMetrics((m) => this.onMetrics(m));
-    // A change on any monitor (or this one) arrives here: follow it so monitors stay mirrored.
-    await events.onConfig(async () => {
-      this.config = await api.getConfig();
-      const v = this.view();
-      if ((v.media ?? null) !== this.shown.media || (v.effect ?? "") !== this.shown.effect) void this.showCurrent();
-      else if (v.media) this.viewport.setFit(this.fitFor(v.media));
-      if (JSON.stringify(v.widgets ?? {}) !== this.shownWidgets) for (const a of this.areas) this.mountWidgets(a);
+    await events.onMetrics((m) => {
+      this.metrics = m;
+      for (const a of this.areas) a.modules.metrics(m);
     });
+    await events.onWeather((w) => this.onWeather(w));
+    // A change on any monitor (or this one) arrives here: follow it so monitors stay in step.
+    await events.onConfig(() => void this.onConfig());
     const fresh = await api.ready();
     this.renderer.setPaused(fresh?.paused ?? false);
     this.setFront(fresh?.front ?? false);
+    const w = await api.getWeather();
+    if (w) this.onWeather(w);
 
     await this.showCurrent(TRANSITIONS.find((t) => t.id === "crossfade")!);
     this.renderer.requestFrame();
     this.syncSpan(); // e.g. the saved media is set to Stretch but windows are per monitor
   }
 
-  /** (Re)load the saved media + effect into the viewport. */
-  private async showCurrent(def = findTransition(this.view().transition)) {
+  private async onConfig() {
+    this.config = await api.getConfig();
     const v = this.view();
-    this.shown = { media: v.media ?? null, effect: v.effect ?? "" };
-    const item = this.media.find((m) => m.id === v.media) ?? null;
-    if (v.media && !item) this.media = await api.listMedia(); // maybe just added
-    const found = this.media.find((m) => m.id === v.media) ?? null;
-    const ok = await this.viewport.show(createSource(found), findEffect(v.effect), found ? this.fitFor(found.id) : "fill", def);
-    if (!ok && found) console.warn("[substrate] could not show", found.id);
-    for (const a of this.areas) a.hint.style.display = found ? "none" : "block";
+    if ((v.media ?? null) !== this.shown.media) void this.showCurrent();
+    else if (v.media) this.viewport.setFit(this.fitFor(v.media));
+    // While the mixer is open it owns the effect on this window.
+    if (!this.mixer) this.applyEffect();
+    for (const a of this.areas) {
+      const saved = this.config.modules[a.key];
+      if (saved && JSON.stringify(saved) !== JSON.stringify(a.modules.placed)) a.modules.setLayout(saved);
+    }
+    this.syncNeeds();
+    this.applyRing();
+    if (this.panel?.kind === "effects") (this.panel as OpenPanel & { lib?: EffectsLibrary }).lib?.render();
   }
 
-  // ---------- frame ----------
+  /** (Re)load the saved media into the viewport, with the shared effect preset. */
+  private async showCurrent(def = findTransition(this.view().transition)) {
+    const v = this.view();
+    this.shown.media = v.media ?? null;
+    if (v.media && !this.media.some((m) => m.id === v.media)) this.media = await api.listMedia(); // maybe just added
+    const found = this.media.find((m) => m.id === v.media) ?? null;
+    const layers = this.mixer ? this.viewport.layers : this.layersFor(v.effect);
+    this.shown.effect = v.effect ?? "";
+    this.shown.layers = JSON.stringify(layers);
+    this.viewport.layers = layers;
+    this.setGlassBlur(layers);
+    const ok = await this.viewport.show(createSource(found), layers, found ? this.fitFor(found.id) : "fill", def);
+    if (!ok && found) console.warn("[substrate] could not show", found.id);
+    for (const a of this.areas) a.hint.style.display = found ? "none" : "grid";
+  }
+
+  /** Put the saved preset on the wallpaper (live, no reload) if it changed. */
+  private applyEffect() {
+    const v = this.view();
+    const layers = this.layersFor(v.effect);
+    const json = JSON.stringify(layers);
+    if ((v.effect ?? "") === this.shown.effect && json === this.shown.layers) return;
+    this.shown.effect = v.effect ?? "";
+    this.shown.layers = json;
+    this.viewport.setLayers(layers);
+    this.setGlassBlur(layers);
+  }
+
+  /** Glass blur follows the ASCII cell: characters behind glass stay distinct but unreadable. */
+  private setGlassBlur(layers: Layer[]) {
+    const ascii = [...layers].reverse().find((l) => l.enabled && l.effect === "ascii" && l.opacity > 0.05);
+    const cell = Number(ascii?.params.cell_size);
+    const blur = ascii && cell > 0 ? cell * BLUR_PER_CELL : BASE_BLUR;
+    document.documentElement.style.setProperty("--glass-blur", `${blur.toFixed(2)}px`);
+  }
+
+  private applyRing() {
+    for (const a of this.areas) a.el.classList.toggle("ring", this.config.ring);
+  }
+
+  private onWeather(w: Weather) {
+    this.weather = w;
+    for (const a of this.areas) a.modules.weather(w);
+  }
+
+  /** Ask Rust for metrics / weather only while some module on this window shows them. */
+  private syncNeeds() {
+    const needs = this.areas.map((a) => a.modules.needs());
+    void api.setMetricsWanted(needs.some((n) => n.metrics));
+    void api.setWeatherWanted(needs.some((n) => n.weather));
+  }
+
+  // ---------- areas ----------
   private buildArea(key: string, rect: Rect) {
     const el = document.createElement("section");
     el.className = "area";
     Object.assign(el.style, { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+    uiRoot.append(el);
 
-    // Two glass strips floating over the media (geometry in layout.ts, look in styles.css).
-    const top = document.createElement("header");
-    top.className = "frame-bar top";
-    const bottom = document.createElement("footer");
-    bottom.className = "frame-bar bottom";
-
-    const slots = new Map<SlotId, HTMLElement>();
-    for (const id of SLOTS) {
-      const s = document.createElement("div");
-      s.className = "slot";
-      s.dataset.slot = id;
-      s.dataset.label = `// ${SLOT_NAMES[id]}`;
-      s.addEventListener("click", (e) => {
-        if (!this.editing) return;
-        e.stopPropagation();
-        this.pickWidget(area, id);
-      });
-      (id.startsWith("top") ? top : bottom).append(s);
-      slots.set(id, s);
-    }
-
-    const controls = document.createElement("div");
-    controls.className = "controls";
-    const ctl = (label: string, fn: (b: HTMLButtonElement) => void) => {
-      const b = document.createElement("button");
-      b.className = "ctl";
-      b.textContent = label;
-      b.addEventListener("click", (e) => {
-        e.stopPropagation();
-        fn(b);
-      });
-      controls.append(b);
-      return b;
-    };
-    ctl("media", () => this.openSwitcher(area));
-    ctl("effect", () => this.pickEffect(area));
-    ctl("transition", () => this.pickTransition(area));
-    ctl("widgets", (b) => this.toggleEditing(b));
-    bottom.append(controls);
+    const modules = new ModuleLayer(el, rect, {
+      save: (layout) => {
+        this.config.modules[key] = structuredClone(layout);
+        void api.saveUi("modules", key, layout);
+        this.syncNeeds();
+      },
+      lastMetrics: () => this.metrics,
+      lastWeather: () => this.weather,
+    });
+    modules.setLayout(this.config.modules[key] ?? defaultLayout(gridFor(rect.width, rect.height)));
 
     const hint = document.createElement("div");
     hint.className = "hint";
-    hint.innerHTML = "no media loaded<br>middle-click anywhere, or press <b>media</b>";
+    hint.append(term("// no_media_loaded", "", "div"), term("middle-click anywhere, or ./media", "", "div"));
 
-    el.append(top, bottom, hint);
-    uiRoot.append(el);
+    const area = { key, rect, el, modules, hint, chip: null } as unknown as Area;
+    area.pill = new Pill(el, rect, (kind) => this.onPill(area, kind));
+    el.append(hint);
 
-    // Middle-click anywhere on this monitor (not on UI) opens the switcher here.
+    // Middle-click anywhere on this monitor (not on UI) opens the media switcher here.
     el.addEventListener("mousedown", (e) => {
-      if (e.button === 1 && !this.switcherOpen) this.openSwitcher(area);
+      if (e.button === 1 && !this.panel && !this.mixer) this.openSwitcher(area);
     });
-
-    const area: Area = { key, rect, el, slots, widgets: new Map(), hint, chip: null };
     this.areas.push(area);
-    this.mountWidgets(area);
-  }
-
-  private mountWidgets(area: Area) {
-    for (const w of area.widgets.values()) w.dispose?.();
-    area.widgets.clear();
-    const placed = this.view().widgets ?? {};
-    this.shownWidgets = JSON.stringify(placed);
-    for (const id of SLOTS) {
-      const slot = area.slots.get(id)!;
-      slot.innerHTML = "";
-      slot.className = "slot";
-      const def = findWidget(placed[id]);
-      if (!def) continue;
-      const inner = document.createElement("div");
-      inner.className = "widget";
-      slot.append(inner);
-      const inst = def.mount(inner);
-      if (this.metrics) inst.update?.(this.metrics);
-      area.widgets.set(id, inst);
-    }
-    // Ask Rust for metrics only while some metric widget is on screen.
-    const wanted = Object.values(placed).some((w) => findWidget(w)?.metrics);
-    void api.setMetricsWanted(wanted);
-  }
-
-  private onMetrics(m: Metrics) {
-    this.metrics = m;
-    for (const a of this.areas) for (const w of a.widgets.values()) w.update?.(m);
   }
 
   private setFront(front: boolean) {
@@ -272,24 +306,35 @@ class Wall {
     for (const a of this.areas) {
       a.chip?.remove();
       a.chip = null;
-      if (front) {
+      // The mixer brings the window forward itself; the chip is for Ctrl+Alt+Space.
+      if (front && !this.mixer) {
         const chip = document.createElement("div");
-        chip.className = "front-chip";
-        chip.textContent = "in front · ctrl+alt+space or click here to send back";
-        chip.addEventListener("click", (e) => {
-          e.stopPropagation();
-          void api.toggleFront();
-        });
+        chip.className = "front-chip glass";
+        chip.append(term("// in_front"), cmd("./send_back", () => void api.toggleFront()));
         a.el.append(chip);
         a.chip = chip;
       }
     }
   }
 
-  // ---------- pickers ----------
+  // ---------- pill + panels ----------
+  private onPill(area: Area, kind: PillKind) {
+    const same = this.panel && this.panel.kind === kind && this.panel.area === area;
+    this.panel?.close();
+    if (same) return;
+    if (kind === "media") this.openSwitcher(area);
+    else if (kind === "effects") this.openEffects(area);
+    else this.openModules(area);
+  }
+
+  private setPanel(p: OpenPanel | null) {
+    if (this.panel && this.panel !== p) this.panel.area.pill.setActive(null);
+    this.panel = p;
+    if (p) p.area.pill.setActive(p.kind);
+  }
+
   private openSwitcher(area: Area) {
-    if (this.switcherOpen) return;
-    this.switcherOpen = true;
+    if (this.panel) return;
     const sw = new Switcher(area.el, {
       area: { x: 0, y: 0, width: area.rect.width, height: area.rect.height },
       currentId: this.view().media,
@@ -309,70 +354,114 @@ class Wall {
           this.syncSpan();
         }
       },
-      onClose: () => (this.switcherOpen = false),
+      onClose: () => this.panel === panel && this.setPanel(null),
     });
+    const panel: OpenPanel = { kind: "media", area, close: () => sw.close() };
+    this.setPanel(panel);
     void sw.open();
   }
 
-  private pickEffect(area: Area) {
-    openPanel(
-      area.el,
-      { title: "Effect", current: this.view().effect, options: EFFECTS.map((e) => ({ id: e.id, label: e.name })) },
-      (id) => {
-        if (id === this.view().effect) return;
-        this.view().effect = id;
-        this.saveView();
-        void this.showCurrent();
-      },
-    );
-  }
-
-  private pickTransition(area: Area) {
-    openPanel(
+  private openEffects(area: Area) {
+    const lib: EffectsLibrary = new EffectsLibrary(
       area.el,
       {
-        title: "Transition",
-        current: this.view().transition,
-        options: TRANSITIONS.map((t) => ({ id: t.id, label: t.name, hint: t.duration ? `${(t.duration / 1000).toFixed(1)}s` : "instant" })),
-      },
-      (id) => {
-        this.view().transition = id;
-        this.saveView();
-      },
-    );
-  }
-
-  private toggleEditing(button: HTMLButtonElement) {
-    this.editing = !this.editing;
-    for (const a of this.areas) a.el.classList.toggle("editing", this.editing);
-    for (const b of document.querySelectorAll<HTMLButtonElement>(".ctl")) {
-      if (b.textContent === "widgets" || b.textContent === "done") b.textContent = this.editing ? "done" : "widgets";
-    }
-    button.classList.toggle("on", this.editing);
-  }
-
-  private pickWidget(area: Area, slot: SlotId) {
-    const placed = (this.view().widgets ??= {});
-    const isTop = slot.startsWith("top");
-    const x = slot.endsWith("left") ? FRAME.inset : slot.endsWith("right") ? undefined : area.rect.width / 2 - 130;
-    openPanel(
-      area.el,
-      {
-        title: SLOT_NAMES[slot],
-        current: placed[slot] ?? "",
-        options: [{ id: "", label: "Empty" }, ...WIDGETS.map((w) => ({ id: w.id, label: w.name }))],
-        anchor: {
-          ...(isTop ? { top: FRAME.inset + FRAME.bar + 8 } : { bottom: FRAME.inset + FRAME.bar + 8 }),
-          ...(x === undefined ? { right: FRAME.inset } : { left: x }),
+        presets: () => this.presets(),
+        current: () => this.view().effect ?? "",
+        apply: (id) => {
+          this.view().effect = id;
+          this.saveView();
+          this.applyEffect();
         },
+        create: () => this.openMixer(area, { id: newPresetId(), name: nextPresetName(this.config.presets), layers: [], created: Date.now() }, true),
+        edit: (id) => {
+          const p = this.config.presets[id];
+          if (p) this.openMixer(area, structuredClone(p), false);
+        },
+        duplicate: (id) => {
+          const p = this.config.presets[id];
+          if (!p) return;
+          const copy = clonePreset(p, { id: newPresetId(), name: `${p.name}_copy`.slice(0, 32), created: Date.now() });
+          this.savePreset(copy);
+          lib.render();
+        },
+        remove: (id) => {
+          delete this.config.presets[id];
+          void api.saveUi("presets", id, null);
+          if (this.view().effect === id) {
+            this.view().effect = "";
+            this.saveView();
+          }
+          this.applyEffect();
+        },
+        preview: (p) => this.viewport.snapshot(p.layers, 184, 104),
+        onClose: () => this.panel === panel && this.setPanel(null),
       },
-      (id) => {
-        if (id) placed[slot] = id;
-        else delete placed[slot];
-        this.saveView();
-        for (const a of this.areas) this.mountWidgets(a);
-      },
+      `${this.view().media ?? ""}|${this.viewport.rect.width}`,
     );
+    const panel: OpenPanel & { lib: EffectsLibrary } = { kind: "effects", area, close: () => lib.close(), lib };
+    this.setPanel(panel);
+  }
+
+  /** Save a preset and make it the shared effect. */
+  private savePreset(p: Preset) {
+    this.config.presets[p.id] = p;
+    void api.saveUi("presets", p.id, p);
+    this.view().effect = p.id;
+    this.saveView();
+    this.applyEffect();
+  }
+
+  private openMixer(area: Area, draft: Preset, isNew: boolean) {
+    this.panel?.close();
+    area.pill.setSuppressed(true);
+    area.el.classList.add("mixing");
+    for (const a of this.areas) a.chip?.remove();
+    void api.setFront(true);
+    const end = () => {
+      this.mixer = null;
+      void api.setFront(false);
+      area.pill.setSuppressed(false);
+      area.el.classList.remove("mixing");
+      this.openEffects(area); // back to the library, showing the result
+    };
+    this.mixer = new Mixer(area.el, draft, isNew, {
+      onChange: (layers) => {
+        this.viewport.setLayers(layers);
+        this.setGlassBlur(layers);
+      },
+      onSave: (p) => {
+        this.mixer = null;
+        this.shown.layers = ""; // force: the saved layers replace the draft on screen
+        this.savePreset(structuredClone(p));
+        end();
+      },
+      onCancel: () => {
+        this.mixer = null;
+        this.shown.layers = "";
+        this.applyEffect();
+        end();
+      },
+    });
+    this.viewport.setLayers(draft.layers);
+    this.setGlassBlur(draft.layers);
+  }
+
+  private openModules(area: Area) {
+    area.modules.setEditing(true);
+    area.el.classList.add("editing");
+    void api.setEditMode(true);
+    const lib = new ModulesLibrary(area.el, {
+      has: (id) => area.modules.has(id),
+      toggle: (id) => area.modules.toggle(id),
+      onDone: () => {
+        area.modules.setEditing(false);
+        area.el.classList.remove("editing");
+        void api.setEditMode(false);
+        if (this.panel === panel) this.setPanel(null);
+      },
+    });
+    const panel: OpenPanel = { kind: "modules", area, close: () => lib.close() };
+    this.setPanel(panel);
   }
 }
 
@@ -384,6 +473,8 @@ async function boot() {
     if (!info) await new Promise((r) => setTimeout(r, 100));
   }
   if (!info) throw new Error("no wallpaper info");
+  // Display numbers must not flash in a fallback font.
+  await Promise.race([document.fonts.load('66px "Thuast"'), new Promise((r) => setTimeout(r, 1500))]);
   await new Wall(info).start();
 }
 
