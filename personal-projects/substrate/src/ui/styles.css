@@ -50,10 +50,10 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 
 /* Command buttons: "./name", the active one "> name". */
 .cmd { background: none; border: 0; padding: 6px 2px; cursor: pointer; color: var(--ink-word); }
-.cmd:hover { color: var(--ink); }
-.cmd:hover .sym { color: var(--ink-word); }
+.cmd.hov { color: var(--ink); }
+.cmd.hov .sym { color: var(--ink-word); }
 /* Every command-style button underlines on hover, app-wide. */
-.cmd:not([disabled]):hover, .module .act:hover { text-decoration: underline solid; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.cmd:not([disabled]).hov, .module .act.hov { text-decoration: underline solid; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .cmd.on { color: var(--ink); }
 .cmd:focus-visible { outline: 1px solid var(--ink-word); outline-offset: 2px; border-radius: 4px; }
 .cmd[disabled] { opacity: 0.35; cursor: default; }
@@ -233,7 +233,7 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 }
 .module .remove { top: 8px; right: 8px; cursor: pointer; }
 .module .remove .sym { color: var(--ink-word); }
-.module .remove:hover .sym { color: var(--ink); }
+.module .remove.hov .sym { color: var(--ink); }
 .area.editing .module .remove { display: block; }
 .area.mixing .modules { visibility: hidden; } /* the mixer needs the screen edges */
 /* The wordmark has no card: show its footprint while arranging. */
@@ -274,13 +274,13 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .preset-card .thumb > canvas, .preset-card .thumb > .none { position: absolute; inset: 0; width: 100%; height: 100%; }
 .preset-card .thumb > .none { display: grid; place-items: center; }
 .preset-card.on .thumb { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.85); }
-.preset-card:hover .thumb { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45); }
-.preset-card.on:hover .thumb { box-shadow: inset 0 0 0 1px #fff; }
+.preset-card.hov .thumb { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45); }
+.preset-card.on.hov .thumb { box-shadow: inset 0 0 0 1px #fff; }
 .preset-card .name { padding: 0 4px; }
 .preset-card .meta { padding: 0 4px; margin-top: -4px; }
 
 .module-card { flex: none; width: 196px; padding: 14px 16px; border-radius: 16px; background: rgba(255, 255, 255, 0.03); border: 0; cursor: pointer; text-align: left; display: grid; gap: 10px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
-.module-card:hover { background: var(--hover); }
+.module-card.hov { background: var(--hover); }
 .module-card.on { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7); }
 .module-card .row { display: flex; justify-content: space-between; }
 
@@ -306,36 +306,39 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
   display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 10px;
   padding: 9px 10px; border-radius: 10px; cursor: pointer;
 }
-.layer:hover { background: var(--hover); }
+.layer.hov { background: var(--hover); }
 .layer.sel { background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
 .layer.off .lname { opacity: 0.45; text-decoration: line-through; text-decoration-color: rgba(255, 255, 255, 0.3); }
 .layer.drag { opacity: 0.4; }
 .layer .grip { cursor: grab; letter-spacing: -1px; }
 .layer .tog, .layer .del { background: none; border: 0; padding: 2px; cursor: pointer; }
 .layer .del { opacity: 0; }
-.layer:hover .del, .layer.sel .del { opacity: 1; }
+.layer.hov .del, .layer.sel .del { opacity: 1; }
 .drop-line { height: 1px; background: var(--ink); margin: -2px 6px; }
 .add-list { display: grid; gap: 2px; margin-top: 6px; padding: 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.03); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
 .add-list .cmd { text-align: left; padding: 6px 8px; border-radius: 8px; }
-.add-list .cmd:hover { background: var(--hover); }
+.add-list .cmd.hov { background: var(--hover); }
 
 /* Controls */
 .ctl { display: grid; gap: 8px; padding: 9px 0; }
 .ctl .row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .ctl .val { color: var(--ink); }
-.range { -webkit-appearance: none; appearance: none; width: 100%; height: 14px; margin: 0; background: transparent; cursor: pointer; }
-.range::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(to right, #fff var(--p, 0%), rgba(255, 255, 255, 0.14) var(--p, 0%)); }
-.range::-webkit-slider-thumb { -webkit-appearance: none; width: 4px; height: 14px; margin-top: -6px; background: #fff; border-radius: 1px; }
-.range:focus { outline: none; }
-.range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25); }
+/* Sliders (controls.ts → Slider): a 2px track filled to --p, a 4px thumb. */
+.slider { position: relative; width: 100%; height: 14px; cursor: pointer; }
+.slider::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 2px;
+  background: linear-gradient(to right, #fff var(--p, 0%), rgba(255, 255, 255, 0.14) var(--p, 0%));
+}
+.slider .thumb { position: absolute; top: 0; left: calc(var(--p, 0%) - 2px); width: 4px; height: 14px; background: #fff; border-radius: 1px; }
+.slider.hov .thumb { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18); }
 .chips { display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .chip { background: none; border: 0; padding: 3px 0; cursor: pointer; color: var(--ink-sym); }
-.chip:hover { color: var(--ink-word); }
+.chip.hov { color: var(--ink-word); }
 .chip.on { color: var(--ink); }
 .chip.on::before { content: "["; color: var(--ink-sym); }
 .chip.on::after { content: "]"; color: var(--ink-sym); }
 .toggle { background: none; border: 0; padding: 9px 0; cursor: pointer; display: flex; gap: 10px; width: 100%; text-align: left; }
-.toggle:hover .word { color: var(--ink); }
+.toggle.hov .word { color: var(--ink); }
 .color-field, .text-field { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
 .color-field input[type="color"] { width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; }
 .color-field input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }

@@ -177,12 +177,21 @@ export const api = {
     invoke<string | null>("save_thumb", { id, stamp, jpeg: Array.from(jpeg), meta }),
 };
 
+/** One pointer event from the app (input.rs → Pointer). */
+export interface PointerEvent_ {
+  kind: "move" | "down" | "up" | "leave" | "wheel";
+  x: number;
+  y: number;
+  button: number;
+  delta: number;
+}
+
 export const events = {
   onPaused: (cb: (paused: boolean) => void) =>
     getCurrentWebviewWindow().listen<boolean>("substrate:paused", (e) => cb(e.payload)),
-  /** Mouse wheel over the desktop, forwarded by the app (physical px in this window). */
-  onWheel: (cb: (w: { x: number; y: number; delta: number }) => void) =>
-    getCurrentWebviewWindow().listen<{ x: number; y: number; delta: number }>("substrate:wheel", (e) => cb(e.payload)),
+  /** The pointer over bare desktop, from the app (physical px in this window): see ui/pointer.ts. */
+  onPointer: (cb: (p: PointerEvent_) => void) =>
+    getCurrentWebviewWindow().listen<PointerEvent_>("substrate:pointer", (e) => cb(e.payload)),
   onFront: (cb: (front: boolean) => void) =>
     getCurrentWebviewWindow().listen<boolean>("substrate:front", (e) => cb(e.payload)),
   /** A side mouse button (back / forward) on the bare desktop, forwarded by the app (physical px in this window). */

@@ -22,7 +22,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   `hi:38° | lo:27°`, `// system.monitor [live]`.
 - **Commands.** Buttons read like commands: `./effects`; the active/open one reads `> effects`.
   Option chips show the chosen one in brackets: `[classic]`. Toggles: `[x] invert` / `[ ] invert`.
-  Every command button underlines on hover, app-wide (`.cmd:hover` in styles.css; user asked).
+  Every command button underlines on hover, app-wide (`.cmd.hov` in styles.css; user asked).
 - **Thuast digits slant up to 0.22em past their width** (measured), and are proportional ("1"
   is narrow): every `.module .display` has 0.22em right padding (not when nothing follows it),
   and a card must fit its WIDEST value, not today's: date_time fits 12:33 and MAR 23, weather
@@ -41,6 +41,18 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - The design reference is the screenshot the user designed in chat: wordmark top left (now on a glass card, user asked in v0.5), date_time + weather top right, system monitor bottom left.
 
 ## Interaction rules
+
+- **Input behind the icons (v0.10, fixes hover flicker + icons vanishing).** Never post mouse
+  messages to the WebView: Chromium cross-checks them with the real cursor (posted moves →
+  instant WM_MOUSELEAVE, hover flickered; posted clicks → it focused itself, activating the
+  wallpaper and raising it above the icons). Rust (`input.rs`) tracks the mouse with Raw Input,
+  decides what's under it (`desktop.rs → under`: app window / desktop icon / bare desktop;
+  icon rects read from Explorer's list view, cached) and sends `substrate:pointer` events
+  only over bare desktop. `ui/pointer.ts` turns them into DOM events and draws hover as the
+  `.hov` class. **CSS never uses `:hover`; never use `<input type=range>`** (use
+  `controls.ts → Slider`): neither works from synthetic events. Real mouse events are ignored
+  unless the window is in front (Ctrl+Alt+Space, mixer). The wallpaper must never change its
+  place in the window stack; `wallpaper.rs` logs if the 1s safety net ever has to fix it.
 
 - **Click-only everywhere, except the effect mixer.** The mixer is the only place typing is
   allowed: opening it brings that monitor's wallpaper window in front of all apps

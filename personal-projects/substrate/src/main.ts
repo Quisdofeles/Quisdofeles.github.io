@@ -21,43 +21,16 @@ import { TRANSITIONS, findTransition } from "./render/transitions/registry";
 import { EffectsLibrary, ModulesLibrary } from "./ui/libraries";
 import { Mixer } from "./ui/mixer";
 import { Pill, type PillKind } from "./ui/pill";
+import { Pointer } from "./ui/pointer";
 import { Switcher } from "./ui/switcher";
 import { cmd, term } from "./ui/term";
 
 const canvas = document.getElementById("stage") as HTMLCanvasElement;
 const uiRoot = document.getElementById("ui")!;
 
-// Drop doubled input. Right after a click, Windows can briefly make this window active and
-// hand it the next click directly, while Substrate also forwards the same click from the
-// desktop, so the page sees it twice (one card step becomes two, a toggle flips back).
-// An identical event at the same spot within a few milliseconds is that copy, not a real
-// second click (real double-clicks are much further apart). Registered first, so the copy
-// is stopped before anything else sees it.
-const DUP_MS = 40;
-const DUP_PX = 3;
-const lastSeen = new Map<string, { t: number; x: number; y: number }>();
-for (const type of ["mousedown", "mouseup", "click", "auxclick", "dblclick"] as const) {
-  window.addEventListener(
-    type,
-    (e) => {
-      const m = e as MouseEvent;
-      const key = `${type}:${m.button}`;
-      const now = { t: performance.now(), x: m.clientX, y: m.clientY };
-      const prev = lastSeen.get(key);
-      lastSeen.set(key, now);
-      const copy =
-        prev !== undefined &&
-        now.t - prev.t < DUP_MS &&
-        Math.abs(now.x - prev.x) <= DUP_PX &&
-        Math.abs(now.y - prev.y) <= DUP_PX;
-      if (copy) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-      }
-    },
-    { capture: true },
-  );
-}
+// Mouse input behind the icons: Substrate's own pointer (see ui/pointer.ts). Created first so
+// it sees every mouse event before anything else does.
+const pointer = new Pointer();
 
 // Middle-click must never start the browser's autoscroll, and the side buttons must never
 // navigate back/forward (they open the media carousel); no context menu either.
@@ -180,13 +153,7 @@ class Wall {
 
     await events.onPaused((p) => this.renderer.setPaused(p));
     await events.onFront((f) => this.setFront(f));
-    // Turn forwarded wheel notches into ordinary wheel events where the pointer is.
-    await events.onWheel(({ x, y, delta }) => {
-      const cx = x / devicePixelRatio;
-      const cy = y / devicePixelRatio;
-      const target = document.elementFromPoint(cx, cy) ?? document.body;
-      target.dispatchEvent(new WheelEvent("wheel", { deltaY: -delta, deltaMode: 0, clientX: cx, clientY: cy, bubbles: true }));
-    });
+    await pointer.listen();
     // A side-button press behind the icons arrives as an event (Rust), in window device px.
     await events.onSummon(({ x, y }) => this.summon(x / dpr, y / dpr));
     await events.onMetrics((m) => {
@@ -373,7 +340,7 @@ class Wall {
   }
 
   private setFront(front: boolean) {
-
+    pointer.setFront(front);
     for (const a of this.areas) {
       a.chip?.remove();
       a.chip = null;

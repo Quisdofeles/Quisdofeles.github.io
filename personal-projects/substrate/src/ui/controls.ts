@@ -10,6 +10,65 @@ const fmt = (v: number, step: number) => {
   return v.toFixed(decimals);
 };
 
+/**
+ * A slider: thin track, white fill, 4px thumb. Not an <input type=range>: those only follow
+ * real mouse input, and behind the icons the page only gets Substrate's own pointer events
+ * (ui/pointer.ts). This one drags from plain mousedown / mousemove / mouseup, from either.
+ */
+export class Slider {
+  readonly el = document.createElement("div");
+  private v: number;
+  constructor(
+    private o: { min: number; max: number; step: number },
+    value: number,
+    /** While dragging (live). */
+    private onInput: (v: number) => void,
+    /** When let go. */
+    private onChange?: (v: number) => void,
+  ) {
+    this.v = value;
+    this.el.className = "range slider";
+    this.el.append(Object.assign(document.createElement("span"), { className: "thumb" }));
+    this.el.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation(); // a slider press is never a module drag or a click-outside
+      e.preventDefault();
+      this.fromX(e.clientX);
+      const move = (m: MouseEvent) => this.fromX(m.clientX);
+      const up = () => {
+        window.removeEventListener("mousemove", move, true);
+        window.removeEventListener("mouseup", up, true);
+        this.onChange?.(this.v);
+      };
+      window.addEventListener("mousemove", move, true);
+      window.addEventListener("mouseup", up, true);
+    });
+    this.paint();
+  }
+  get value() {
+    return this.v;
+  }
+  set value(v: number) {
+    this.v = v;
+    this.paint();
+  }
+  private fromX(x: number) {
+    const r = this.el.getBoundingClientRect();
+    const t = Math.max(0, Math.min(1, (x - r.left) / (r.width || 1)));
+    const { min, max, step } = this.o;
+    const v = Math.min(max, Math.max(min, Math.round((min + t * (max - min)) / step) * step + 0));
+    const clean = Number(v.toFixed(6));
+    if (clean === this.v) return;
+    this.v = clean;
+    this.paint();
+    this.onInput(clean);
+  }
+  private paint() {
+    const { min, max } = this.o;
+    this.el.style.setProperty("--p", `${((this.v - min) / (max - min || 1)) * 100}%`);
+  }
+}
+
 export function rangeControl(
   label: string,
   opts: { min: number; max: number; step: number; unit?: string },
@@ -22,27 +81,13 @@ export function rangeControl(
   row.className = "row";
   const val = term("", "val");
   row.append(term(label), val);
-  const input = document.createElement("input");
-  input.type = "range";
-  input.className = "range";
-  input.min = String(opts.min);
-  input.max = String(opts.max);
-  input.step = String(opts.step);
-  input.value = String(value);
-  const sync = () => {
-    const v = Number(input.value);
-    const p = ((v - opts.min) / (opts.max - opts.min || 1)) * 100;
-    input.style.setProperty("--p", `${p}%`);
-    setTerm(val, `${fmt(v, opts.step)}${opts.unit ?? ""}`);
-  };
-  input.addEventListener("input", () => {
-    sync();
-    onInput(Number(input.value));
+  const show = (v: number) => setTerm(val, `${fmt(v, opts.step)}${opts.unit ?? ""}`);
+  const slider = new Slider(opts, value, (v) => {
+    show(v);
+    onInput(v);
   });
-
-  input.addEventListener("mousedown", (e) => e.stopPropagation());
-  sync();
-  root.append(row, input);
+  show(value);
+  root.append(row, slider.el);
   return root;
 }
 

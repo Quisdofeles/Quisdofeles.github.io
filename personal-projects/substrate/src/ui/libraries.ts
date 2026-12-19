@@ -9,6 +9,7 @@
 import type { Preset } from "../render/effects/types";
 import { MODULES } from "../modules/registry";
 import { cmd, setTerm, term } from "./term";
+import { Slider } from "./controls";
 
 /**
  * Makes a library's card row scroll (mouse wheel, or click <- / ->) and returns its cue:
@@ -230,7 +231,7 @@ export class ModulesLibrary {
   private panel = document.createElement("section");
   private shelf = document.createElement("div");
   private radii = document.createElement("div");
-  private radius = document.createElement("input");
+  private radius: Slider;
   private radiusVal = term("");
   private closed = false;
 
@@ -247,16 +248,10 @@ export class ModulesLibrary {
     this.shelf.className = "shelf";
     // Corner radius: a slider (live on the cards, saved when let go).
     this.radii.className = "lib-row";
-    this.radius.type = "range";
-    this.radius.className = "range lib-range";
-    this.radius.min = "0";
-    this.radius.max = String(RADIUS_MAX);
-    this.radius.step = "1";
-    this.radius.value = String(this.host.radius());
-    this.radius.addEventListener("input", () => this.setRadius(false));
-    this.radius.addEventListener("change", () => this.setRadius(true));
+    this.radius = new Slider({ min: 0, max: RADIUS_MAX, step: 1 }, this.host.radius(), () => this.setRadius(false), () => this.setRadius(true));
+    this.radius.el.classList.add("lib-range");
     this.radiusVal.classList.add("lib-val");
-    this.radii.append(term("// corner_radius", "lib-label"), this.radius, this.radiusVal, scrollable(this.shelf));
+    this.radii.append(term("// corner_radius", "lib-label"), this.radius.el, this.radiusVal, scrollable(this.shelf));
     this.showRadius();
     this.panel.append(head, this.shelf, this.radii);
     root.append(this.panel);
@@ -264,14 +259,12 @@ export class ModulesLibrary {
   }
 
   private setRadius(save: boolean) {
-    this.host.setRadius(Number(this.radius.value), save);
+    this.host.setRadius(this.radius.value, save);
     this.showRadius();
   }
 
   private showRadius() {
-    const px = Number(this.radius.value);
-    this.radius.style.setProperty("--p", `${(px / RADIUS_MAX) * 100}%`);
-    setTerm(this.radiusVal, `[${px}px]`);
+    setTerm(this.radiusVal, `[${this.radius.value}px]`);
   }
 
   render() {

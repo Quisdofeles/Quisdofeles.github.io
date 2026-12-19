@@ -144,9 +144,9 @@ pub fn place(hwnd: Hwnd, host: &Host, rect: RECT) -> bool {
 
 /// Keep `hwnd` below the icon layer. Something (WebView2 start-up, Explorer refreshes)
 /// can raise it above the icons; this puts it back. Cheap when already correct.
-pub fn ensure_below_icons(hwnd: Hwnd, host: &Host) {
+pub fn ensure_below_icons(hwnd: Hwnd, host: &Host) -> bool {
     if host.insert_after == 0 {
-        return; // classic layout: we live in our own WorkerW, nothing to order against
+        return false; // classic layout: we live in our own WorkerW, nothing to order against
     }
     unsafe {
         let mut above = GetWindow(h(host.insert_after), GW_HWNDPREV);
@@ -158,11 +158,12 @@ pub fn ensure_below_icons(hwnd: Hwnd, host: &Host) {
                     0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
-                return;
+                return true;
             }
             above = GetWindow(above, GW_HWNDPREV);
         }
     }
+    false
 }
 
 /// A monitor: its rectangle in virtual-screen physical pixels and a stable name
@@ -239,34 +240,122 @@ pub fn leave_front(hwnd: Hwnd) {
     }
 }
 
-/// The WebView2 child window that receives mouse input for a wallpaper window.
-pub fn input_target(hwnd: Hwnd) -> Hwnd {
-    unsafe extern "system" fn each(child: HWND, lp: LPARAM) -> BOOL {
-        let found = &mut *(lp as *mut Hwnd);
-        if class_name(child) == "Chrome_RenderWidgetHostHWND" {
-            *found = child as Hwnd;
-            return 0; // stop
-        }
-        TRUE
-    }
-    let mut found: Hwnd = 0;
-    unsafe { EnumChildWindows(h(hwnd), Some(each), &mut found as *mut _ as LPARAM) };
-    found
+/// What the cursor is over, for input.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Under {
+    /// An app window, the taskbar, ...: not ours.
+    Window,
+    /// A desktop icon (or its label).
+    Icon,
+    /// Bare desktop: the wallpaper is what you see there.
+    Desktop,
 }
 
-/// True if the point is over bare desktop (no app window in the way).
-pub fn is_bare_desktop(x: i32, y: i32) -> bool {
+/// What's at a screen point: an app window, a desktop icon, or bare desktop.
+pub fn under(x: i32, y: i32) -> Under {
     unsafe {
         let hit = WindowFromPoint(POINT { x, y });
         if hit.is_null() {
-            return false;
+            return Under::Window;
         }
         let root = GetAncestor(hit, GA_ROOT);
-        matches!(class_name(root).as_str(), "Progman" | "WorkerW")
-            && matches!(
-                class_name(hit).as_str(),
-                "SysListView32" | "SHELLDLL_DefView" | "Progman" | "WorkerW"
-            )
+        let class = class_name(hit);
+        let desktop = matches!(class_name(root).as_str(), "Progman" | "WorkerW")
+            && matches!(class.as_str(), "SysListView32" | "SHELLDLL_DefView" | "Progman" | "WorkerW");
+        if !desktop {
+            Under::Window
+        } else if class == "SysListView32" && icons::over_icon(hit, x, y) {
+            Under::Icon
+        } else {
+            Under::Desktop
+        }
+    }
+}
+
+/// Desktop icons, so the cursor over one belongs to the icon, not the wallpaper.
+///
+/// The icons live in Explorer's list view (another process). Their rectangles are read with
+/// LVM_GETITEMRECT through a small buffer in Explorer's memory, and cached: mouse moves only
+/// test the cache, it's re-read at most once a second (icons rarely move) and after a click
+/// (a drag can move them).
+pub mod icons {
+    use super::*;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
+    use windows_sys::Win32::System::Memory::{VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE};
+
+    const LVM_GETITEMCOUNT: u32 = 0x1004;
+    const LVM_GETITEMRECT: u32 = 0x100E;
+    const LVIR_BOUNDS: i32 = 0;
+    const REFRESH: Duration = Duration::from_millis(1000);
+    /// Never wait long on Explorer (it may be busy or hung).
+    const TIMEOUT_MS: u32 = 50;
+
+    struct Cache {
+        list: Hwnd,
+        at: Option<Instant>,
+        rects: Vec<RECT>,
+    }
+    static CACHE: Mutex<Cache> = Mutex::new(Cache { list: 0, at: None, rects: Vec::new() });
+
+    /// Re-read the icons on the next test (after a click: they may have been dragged).
+    pub fn invalidate() {
+        if let Ok(mut c) = CACHE.lock() {
+            c.at = None;
+        }
+    }
+
+    /// Is the screen point on an icon (icon + label) of this list view?
+    pub fn over_icon(list: HWND, x: i32, y: i32) -> bool {
+        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if c.list != list as Hwnd || c.at.map_or(true, |t| t.elapsed() > REFRESH) {
+            c.rects = unsafe { read(list) }.unwrap_or_default();
+            c.list = list as Hwnd;
+            c.at = Some(Instant::now());
+        }
+        c.rects.iter().any(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+    }
+
+    /// Every icon's rectangle in screen coordinates.
+    unsafe fn read(list: HWND) -> Option<Vec<RECT>> {
+        let mut count = 0usize;
+        if SendMessageTimeoutW(list, LVM_GETITEMCOUNT, 0, 0, SMTO_ABORTIFHUNG, TIMEOUT_MS, &mut count) == 0 {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(list, &mut pid);
+        let process = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let size = std::mem::size_of::<RECT>();
+        let remote = VirtualAllocEx(process, null(), size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        let mut out = Vec::new();
+        if !remote.is_null() {
+            for i in 0..count.min(2000) {
+                // LVM_GETITEMRECT reads which part to measure from the rect's `left`.
+                let ask = RECT { left: LVIR_BOUNDS, top: 0, right: 0, bottom: 0 };
+                if WriteProcessMemory(process, remote, &ask as *const _ as *const _, size, std::ptr::null_mut()) == 0 {
+                    break;
+                }
+                let mut ok = 0usize;
+                if SendMessageTimeoutW(list, LVM_GETITEMRECT, i, remote as LPARAM, SMTO_ABORTIFHUNG, TIMEOUT_MS, &mut ok) == 0 || ok == 0 {
+                    continue;
+                }
+                let mut r: RECT = std::mem::zeroed();
+                if ReadProcessMemory(process, remote, &mut r as *mut _ as *mut _, size, std::ptr::null_mut()) != 0 {
+                    let mut pts = [POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom }];
+                    MapWindowPoints(list, std::ptr::null_mut(), pts.as_mut_ptr(), 2);
+                    out.push(RECT { left: pts[0].x, top: pts[0].y, right: pts[1].x, bottom: pts[1].y });
+                }
+            }
+            VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        }
+        CloseHandle(process);
+        Some(out)
     }
 }
 

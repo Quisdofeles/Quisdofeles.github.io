@@ -134,7 +134,10 @@ impl WallManager {
         }
         if let Some(host) = self.host {
             for w in self.walls.iter().filter(|w| !w.front) {
-                desktop::ensure_below_icons(w.hwnd, &host);
+                if desktop::ensure_below_icons(w.hwnd, &host) {
+                    // Should never happen since v0.10 (nothing gives the WebView focus now).
+                    eprintln!("[substrate] wallpaper was above the icons: put back");
+                }
             }
         }
         self.update_pause();
