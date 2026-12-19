@@ -4,7 +4,8 @@
 //           artist name
 // The logo is the site playing in a browser (YouTube, Twitch, ...) or the app, drawn in white
 // like the rest of the UI (Simple Icons paths).
-//   1:23 /3:45   ━━━━━━━━━━━────────────   ./prev ./pause ./next
+//   1:23 [████████░░░░░░] 3:45
+//   ./prev    ./pause    ./next
 import type { NowPlaying } from "../../bridge";
 import { api } from "../../bridge";
 import { cmd, setTerm, term } from "../../ui/term";
@@ -16,15 +17,15 @@ const nowplaying: ModuleDef = {
   id: "now_playing",
   name: "now_playing",
   order: 30,
-  w: 20,
-  h: 8,
+  w: 10,
+  h: 7,
   card: true,
   needs: { nowPlaying: true },
   mount(host) {
     host.classList.add("mod-np");
     const app = term("[--]");
     const head = el("div", "row");
-    head.append(term("> now_playing"), app);
+    head.append(term("> playing"), app);
     const title = el("div", "np-title hi");
     const artist = el("div", "np-artist");
     const text = el("div", "np-text");
@@ -33,11 +34,11 @@ const nowplaying: ModuleDef = {
     const info = el("div", "np-info");
     info.append(logo, text);
 
-    const pos = el("span", "display");
+    const pos = term("-:--");
     const total = term("");
-    const time = el("div", "val");
-    time.append(pos, total);
     const bar = new Bar();
+    const time = el("div", "np-time");
+    time.append(pos, bar.el, total);
     const keep = (b: HTMLButtonElement) => {
       b.addEventListener("mousedown", (e) => e.stopPropagation());
       return b;
@@ -49,9 +50,7 @@ const nowplaying: ModuleDef = {
       toggle,
       keep(cmd("./next", () => void api.mediaControl("next"))),
     );
-    const foot = el("div", "np-foot");
-    foot.append(time, bar.el, controls);
-    host.append(head, info, foot);
+    host.append(head, info, time, controls);
 
     let last: NowPlaying | null = null;
     let at = 0;
@@ -60,8 +59,8 @@ const nowplaying: ModuleDef = {
       if (!n?.active) return;
       const p = n.position + (n.playing ? (performance.now() - at) / 1000 : 0);
       const cur = n.duration > 0 ? Math.min(p, n.duration) : p;
-      setText(pos, clock(cur));
-      setTerm(total, n.duration > 0 ? `/${clock(n.duration)}` : "/live");
+      setTerm(pos, clock(cur));
+      setTerm(total, n.duration > 0 ? clock(n.duration) : "live");
       bar.set(n.duration > 0 ? cur / n.duration : 0);
     };
     const timer = window.setInterval(tick, 500);
@@ -81,8 +80,8 @@ const nowplaying: ModuleDef = {
         if (!n.active) {
           setTerm(app, "[--]");
           setText(title, "nothing playing");
-          setText(artist, "start music or a video anywhere");
-          setText(pos, "-:--");
+          setText(artist, "play something");
+          setTerm(pos, "-:--");
           setTerm(total, "");
           bar.set(0);
           setTerm(toggle, "./play");

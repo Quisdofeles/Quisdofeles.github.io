@@ -12,7 +12,7 @@ import "./ui/styles.css";
 import { api, events, type FitMode, type MediaItem, type Metrics, type NowPlaying, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
 import { clonePreset, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
 import { ModuleLayer } from "./modules/host";
-import { defaultLayout, gridFor, type Rect } from "./modules/layout";
+import { FIT, defaultLayout, gridFor, type Rect } from "./modules/layout";
 import { Renderer, type Viewport } from "./render/compositor";
 import type { Layer, Preset } from "./render/effects/types";
 import { createContext } from "./render/gl";
@@ -314,7 +314,7 @@ class Wall {
     const saved = this.config.modules[key];
     const placed = modules.setLayout(saved ?? defaultLayout(gridFor(rect.width, rect.height)));
     // An older save converted on load (see layout.ts → refit): keep the converted one.
-    if (saved && saved.some((m) => m.fit !== 2)) {
+    if (saved && saved.some((m) => m.fit !== FIT)) {
       this.config.modules[key] = structuredClone(placed);
       void api.saveUi("modules", key, placed);
     }

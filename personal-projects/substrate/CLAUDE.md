@@ -12,7 +12,8 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   - Thuast (`src/assets/fonts/Thuast.otf`, demo licence from Glyphstyle): ONLY big numbers
     and the wordmark — date number, month, time, temperature, stat values, `SUBSTRATE:.`.
   - Share Tech Mono (`@fontsource/share-tech-mono`): everything else.
-- **Size contrast is the look**: huge display numbers next to tiny (13px) mono labels.
+- **Size contrast is the look**: huge display numbers next to tiny (13px) mono labels
+  (modules: 12px, see Modules).
   Nothing medium-sized.
 - **Terminal text.** Every small label reads like code: lowercase, snake_case, programming
   symbols dimmer (`--ink-sym`, 38% white) than words (`--ink-word`, 66% white). Always build
@@ -91,11 +92,13 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 
 ## Modules (`src/modules/`)
 
-- Add, remove, move, and one corner radius. **No resizing and ONE height** (user asked in v0.8):
-  every module is `MODULE_ROWS` (8) rows tall at the same 13px font; widths differ and fit the
-  content (no empty space). Measure with the dev build (card height:auto / width:max-content at
-  13px, worst-case values) and pick the smallest width that fits; use fixed gaps plus
-  `margin-top:auto` so slack goes in one place.
+- Add, remove, move, and one corner radius. **No resizing, ONE height, small near-square
+  cards** (user asked: v0.8 one height, v0.9 "more square and way smaller", trimming text they
+  don't need). Every module is `MODULE_ROWS` (7) rows tall (~153px); widths 8–12 columns fit
+  the content. Module text is 12px with details at 0.9em and big numbers at 3.5em (smaller
+  than the rest of the app; the user OK'd it for modules). Check fits with worst-case values
+  (12:33, 100°/-12°, freezing_rain, 100% everywhere): nothing may spill past the padding.
+  Slack goes in one place (`margin-top:auto`).
   Grid (`layout.ts → gridFor`): cells of ~24px stretched per axis to fill the work area, so
   every gap is 16px, including module-to-screen-edge (the user wants even corners).
   Module cards are `.mod-card.glass` (not `.card`: that's the switcher's).
@@ -105,30 +108,29 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   shadow); members lose their own glass (`.merged`). Each join gets a dotted divider in the
   gutter with small + joints at its ends. Corner-only (diagonal) contact stays separate.
 - Old layouts convert once (`layout.ts → refit`; `fit` on a placed module: none = v0.6,
-  1 = v0.7, 2 = v0.8): new sizes, same nearest corner, stacks kept touching; `w`/`h` on old
+  1 = v0.7, 2 = v0.8, 3 = v0.9): new sizes, same nearest corner, stacks kept touching; `w`/`h` on old
   entries are ignored. `main.ts` saves the converted layout on load.
 - Adding a module = one file in `list/` default-exporting a `ModuleDef`.
-- Modules (one file each in `list/`, grid size w×h, all h 8):
-  - wordmark 23×8: `// live_wallpaper [v<version>]`, big `SUBSTRATE:.`, a hint foot.
-  - date_time 22×8 (id `datetime`; old date + clock merged into it, `layout.ts → migrate`):
-    time + [pm] + seconds on the same bottom line as weekday + date, the day as a bar,
-    day/week/quarter, utc offset.
-  - weather 16×8: `~ condition` and `@city_` in the head; temp left; hi/lo, feels/humidity,
-    wind/rain, sunrise/sunset right; next 3 days along the bottom. No graph (user wanted simple).
-  - diagnostics 34×8 (id stays `system` so layouts keep it): seven cells in a row: cpu, gpu,
-    ram, vram, disk_c, down, up, each with an ASCII bar (no graphs: user asked); uptime, free
-    space on C: and the link kind in the head. Storage reads in TB. The network module was
-    folded in here in v0.8 (user: "migrate", not a merged double card); down/up bars run
-    against a decaying peak. Net from `metrics.rs → net_totals`, physical adapters only.
-  - now_playing 20×8: Windows media controls (`nowplaying.rs`, GSMTC) + ./prev ./pause ./next.
-    Shows the logo of the site (browser tab, from window titles) or app, white, from
-    `simple-icons` (`modules/logos.ts`).
-  - calendar 16×8: month, year, week and the next marked date on the left; 6-week grid right,
-    other months' days faint. Major US holidays get a dot (computed per year, Easter
-    included); the user's own dates (`ui.dates`, "MM-DD" → name, e.g. their birthday) get a
-    ring. They live ONLY in the settings file: the repo is public, never put personal dates
-    in code.
-  - focus_timer 14×8: click-only timer, lengths 1 5 10 15 [30] minutes (user's choice).
+- Modules (one file each in `list/`, grid size w×h, all h 7):
+  - wordmark 12×7: `// live_wallpaper [v<version>]`, `SUB` / `STRATE:.` on two lines.
+  - date_time 10×7 (id `datetime`; old date + clock merged into it, `layout.ts → migrate`):
+    `// weekday  wk_N`, time + [pm] + seconds, `DEC 18` + share of the day, the day as a bar.
+  - weather 10×7: `~ condition` and `@city_` in the head (condition truncates); temp left;
+    hi/lo, feels, rain right; next 3 days along the bottom. No graph (user wanted simple).
+  - diagnostics 10×7 (id stays `system` so layouts keep it): one line per reading: cpu, gpu,
+    ram, vram, disk_c, down, up = label, ASCII bar, value, dim extra (temperature, total
+    size, or bps). Uptime in the head (`./enable_temp` there instead while cpu temp is off).
+    The network module was folded in here in v0.8 (user: "migrate", not a merged double
+    card); down/up bars run against a decaying peak. Net from `metrics.rs → net_totals`.
+  - now_playing 10×7: `> playing [app]`, logo + title/artist, time bar, ./prev ./pause ./next.
+    Windows media controls (`nowplaying.rs`, GSMTC); logo of the site (browser tab, from
+    window titles) or app, white, from `simple-icons` (`modules/logos.ts`).
+  - calendar 8×7: `DEC` and a countdown to the next marked date (`• in_6d`, its name is the
+    tooltip) in the head; 6-week grid fills the rest, other months' days faint. Major US
+    holidays get a dot (computed per year, Easter included); the user's own dates (`ui.dates`,
+    "MM-DD" → name, e.g. their birthday) get a ring (and `○` in the countdown). They live ONLY
+    in the settings file: the repo is public, never put personal dates in code.
+  - focus_timer 9×7: click-only timer, lengths 1 5 10 15 [30] minutes (user's choice).
   - Starter layout: wordmark top left, date_time + weather stacked top right (merged),
     diagnostics bottom left (`layout.ts → defaultLayout`).
 - **Every progress bar is ASCII** (user asked): `dom.ts → Bar`, `[█ █ █ ▓ ░ ░ ░]`. Full blocks

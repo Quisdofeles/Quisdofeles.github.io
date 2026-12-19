@@ -8,7 +8,7 @@
 // (the hook swallowed it), so a drag ends ONLY on mouseup, never on `buttons === 0`.
 import type { Metrics, NowPlaying, PlacedModule, Weather } from "../bridge";
 import { el } from "./dom";
-import { boxOf, fits, gridFor, nearestFree, pixelRect, settle, type Box, type Grid } from "./layout";
+import { FIT, boxOf, fits, gridFor, nearestFree, pixelRect, settle, type Box, type Grid } from "./layout";
 import { MergedCards } from "./merge";
 import { findModule } from "./registry";
 import { setTerm } from "../ui/term";
@@ -161,7 +161,7 @@ export class ModuleLayer {
       if (!def) return;
       const spot = nearestFree(this.grid, this.layout, def.w, def.h, Math.round((this.grid.cols - def.w) / 2), Math.round((this.grid.rows - def.h) / 3));
       if (!spot) return; // no room anywhere
-      this.layout = [...this.layout, { id, ...spot, fit: 2 }];
+      this.layout = [...this.layout, { id, ...spot, fit: FIT }];
     }
     this.setLayout(this.layout);
     this.host.save(this.layout);

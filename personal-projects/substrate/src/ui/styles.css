@@ -110,8 +110,8 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .front-chip { top: 24px; left: 50%; transform: translateX(-50%); padding: 8px 18px; display: flex; gap: 18px; align-items: center; z-index: 45; border-radius: var(--r-pill); }
 
 /* ---------- Modules ----------
-   Everything inside a module is sized in em off the one 13px label size. Every module is the
-   same height and has one size (no resizing). */
+   Small near-square cards, all one height, sized in em off the module font (12px). No
+   resizing. */
 .modules { position: absolute; inset: 0; pointer-events: none; }
 /* Touching modules are one card (modules/merge.ts): one glass shape behind them, its shadow,
    its rim, and a divider where two meet. The members drop their own glass. */
@@ -127,88 +127,91 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .merge-shadow { position: absolute; overflow: visible; fill: #000; opacity: 0.4; filter: blur(22px); }
 .module.glass.merged { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
 .module.glass.merged::before { display: none; }
-.module { position: absolute; pointer-events: auto; font-size: var(--label); box-sizing: border-box; }
-.module.mod-card { padding: 1.38em 1.54em; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--mod-radius, var(--r-card)); }
-.module .row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.92em; }
+/* Modules are small, near-square cards (user asked in v0.9): 12px text, details a step
+   smaller, big numbers smaller than elsewhere in the app. Each card stacks a header, its
+   content and a bottom line; slack goes above the content (margin-top: auto). */
+.module { position: absolute; pointer-events: auto; font-size: 12px; box-sizing: border-box; }
+.module.mod-card { padding: 1.1em 1.25em; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--mod-radius, var(--r-card)); }
+.module .row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.8em; white-space: nowrap; }
+.module .dim, .module .dim .sym { color: var(--ink-sym); }
 
-.mod-wordmark .display { margin: auto 0; font-size: 4.3em; letter-spacing: 0.02em; line-height: 0.9; }
+.mod-wordmark .name { margin-top: auto; display: grid; gap: 0.12em; }
+.mod-wordmark .display { font-size: 3.3em; letter-spacing: 0.02em; line-height: 0.9; }
 
-/* Shared module pieces (all in em, so they scale with the card). */
-.module .hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 1.23em; }
-.module .val { display: flex; align-items: baseline; gap: 0.46em; min-width: 0; }
-.module .side { display: grid; gap: 0.62em; justify-items: end; text-align: right; }
-.module .stack { display: grid; gap: 0.38em; }
-.module .display.big { font-size: 5.08em; }
+/* Shared module pieces. */
+.module .hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 0.9em; }
+.module .val { display: flex; align-items: baseline; gap: 0.4em; min-width: 0; }
+.module .side { display: grid; gap: 0.35em; justify-items: end; text-align: right; font-size: 0.9em; white-space: nowrap; }
+.module .stack { display: grid; gap: 0.3em; }
+.module .display.big { font-size: 3.5em; line-height: 0.8; }
+.module .display.mid { font-size: 1.6em; line-height: 0.9; }
 /* Thuast digits slant up to 0.22em past their own width: room so what follows never overlaps. */
 .module .display { padding-right: 0.22em; }
 /* ...unless nothing follows it. */
 .module .side .display, .mod-wordmark .display { padding-right: 0; }
-.module .side-big { font-size: 2.46em; }
 .module .hi-word { color: var(--ink); }
-.module .chips { display: flex; align-items: center; gap: 0.92em; }
-.module .cmd { padding: 0.23em 0.08em; }
-.module .act { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink-word); text-decoration: underline dotted; text-underline-offset: 3px; }
-.module .tail { text-align: right; }
+.module .chips { display: flex; align-items: center; gap: 0.75em; }
+.module .cmd { padding: 0.2em 0.05em; }
+.module .act { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink-word); font: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
 
 /* date_time */
-.mod-datetime .hero { margin-top: auto; padding-top: 1.08em; }
-/* The time sits on the date's line: everything on one baseline at the bottom. */
-.mod-datetime .val { align-items: flex-end; }
-.mod-datetime .val .display.big { line-height: 0.8; }
-.mod-datetime .bar { margin-top: 1.23em; }
-.mod-datetime .foot { margin-top: 0.85em; }
+.mod-datetime .val { margin-top: auto; align-items: flex-end; }
+.mod-datetime .stack { font-size: 0.9em; }
+.mod-datetime .date-line { margin-top: 0.75em; align-items: flex-end; }
+.mod-datetime .bar { margin-top: 0.6em; }
 
 /* weather */
-.mod-weather .hero { margin-top: 0.92em; align-items: center; }
-.mod-weather .foot { margin-top: auto; padding-top: 0.85em; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
+.mod-weather .hero { margin-top: auto; }
+.mod-weather .row > .hi-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mod-weather .display.big.wide { font-size: 2.7em; }
+.mod-weather .foot { margin-top: 0.7em; padding-top: 0.55em; font-size: 0.82em; gap: 0.5em; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
 
-/* diagnostics + network: rows of label | value | graph | tail */
-.mod-diag .cells { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); column-gap: 1.54em; margin-top: auto; padding-top: 1.08em; }
-.mod-diag .cell { display: grid; gap: 0.46em; min-width: 0; }
-.mod-diag .cell .display { font-size: 2.15em; line-height: 1; }
-.mod-diag .meta { display: flex; justify-content: space-between; gap: 0.46em; white-space: nowrap; }
+/* diagnostics: label | bar | value | dim extra */
+.mod-diag .rows { margin-top: auto; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 0.6em; row-gap: 0.12em; align-items: center; font-size: 0.9em; white-space: nowrap; }
+.mod-diag .rows .k, .mod-diag .rows .x, .mod-diag .rows .x .sym { color: var(--ink-sym); }
+.mod-diag .rows .v { text-align: right; color: var(--ink); }
+.mod-diag .rows .bar { font-size: 0.9em; }
+.mod-diag .info { font-size: 0.9em; }
 
 /* calendar */
-.mod-calendar.mod-card { flex-direction: row; gap: 1.85em; }
-.mod-calendar .cal-side { display: flex; flex-direction: column; gap: 0.46em; min-width: 0; }
-.mod-calendar .display.month { font-size: 3.4em; line-height: 0.9; padding-right: 0; }
-.mod-calendar .cal-sub { justify-content: flex-start; }
-.mod-calendar .next { margin-top: auto; white-space: nowrap; }
-.mod-calendar .cal-grid { flex: 1; display: grid; grid-template-columns: repeat(7, 1fr); grid-auto-rows: 1fr; column-gap: 0.15em; text-align: center; align-items: center; }
+.mod-calendar .display.month { font-size: 1.6em; line-height: 0.9; padding-right: 0; }
+.mod-calendar .row { align-items: flex-end; }
+.mod-calendar .cal-grid { flex: 1; margin-top: 0.5em; display: grid; grid-template-columns: repeat(7, 1fr); grid-auto-rows: 1fr; text-align: center; align-items: center; font-size: 0.85em; line-height: 1.1; }
 .mod-calendar .dow, .mod-calendar .dow .sym { color: var(--ink-sym); }
-.mod-calendar .day { color: var(--ink-word); padding: 0.12em 0.3em; border-radius: 0.5em; }
+.mod-calendar .day { color: var(--ink-word); border-radius: 0.4em; padding: 0.06em 0 0.22em; }
 .mod-calendar .day.past { color: var(--ink-sym); }
 .mod-calendar .day.out { color: rgba(255, 255, 255, 0.16); }
 /* A holiday: a dot under the number. The user's own dates (birthday): a ring around it. */
 .mod-calendar .day { position: relative; }
 .mod-calendar .day.holiday::after {
-  content: ""; position: absolute; left: 50%; bottom: 0.08em; width: 0.23em; height: 0.23em;
-  margin-left: -0.115em; border-radius: 50%; background: currentColor;
+  content: ""; position: absolute; left: 50%; bottom: 0.04em; width: 0.22em; height: 0.22em;
+  margin-left: -0.11em; border-radius: 50%; background: currentColor;
 }
 .mod-calendar .day.holiday:not(.today) { color: var(--ink); }
 .mod-calendar .day.mine:not(.today) { color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink-word); }
 .mod-calendar .day.today { background: var(--ink); color: #000; }
 
-
 /* focus_timer */
-.mod-focus .hero { margin-top: auto; padding-top: 0.85em; }
-.mod-focus .bar { margin-top: 1.08em; }
-.mod-focus .foot { margin-top: 0.77em; }
+.mod-focus .hero { margin-top: auto; }
+.mod-focus .display.big { font-size: 3.2em; }
+.mod-focus .bar { margin-top: 0.6em; }
+.mod-focus .chips { margin-top: 0.55em; gap: 0.6em; }
+.mod-focus .actions { margin-top: 0.3em; }
 .mod-focus.done { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { box-shadow: var(--glass-shadow), 0 0 0 1px rgba(255, 255, 255, 0.55), 0 0 28px rgba(255, 255, 255, 0.22); } }
 
 /* now_playing */
-.mod-np .np-info { margin-top: auto; padding-top: 1.08em; display: flex; align-items: center; gap: 1.08em; min-width: 0; }
-.mod-np .np-text { display: grid; gap: 0.46em; min-width: 0; flex: 1; }
-.mod-np .np-logo { display: none; flex: none; width: 2.62em; height: 2.62em; color: var(--ink); }
+.mod-np .np-info { margin-top: auto; display: flex; align-items: center; gap: 0.8em; min-width: 0; }
+.mod-np .np-text { display: grid; gap: 0.3em; min-width: 0; flex: 1; }
+.mod-np .np-logo { display: none; flex: none; width: 2.2em; height: 2.2em; color: var(--ink); }
 .mod-np.has-logo .np-logo { display: block; }
 .mod-np .np-logo svg { display: block; width: 100%; height: 100%; fill: currentColor; }
 .mod-np .np-title, .mod-np .np-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mod-np .np-artist { color: var(--ink-word); }
+.mod-np .np-artist { color: var(--ink-word); font-size: 0.9em; }
 .mod-np.idle .np-title { color: var(--ink-word); }
 .mod-np.idle .np-artist { color: var(--ink-sym); }
-.mod-np .np-foot { display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 1.23em; margin-top: 1.08em; }
-.mod-np .np-foot .display { font-size: 2.15em; }
+.mod-np .np-time { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 0.6em; margin-top: 0.7em; font-size: 0.9em; }
+.mod-np .chips { justify-content: space-between; margin-top: 0.45em; }
 
 /* ASCII bars (dom.ts → Bar): [████▓░░░░]. Brackets in the UI font, blocks in Consolas. */
 .bar { display: block; min-width: 0; overflow: hidden; white-space: pre; line-height: 1; }

@@ -1,13 +1,10 @@
-// Calendar: this month as six weeks, today inverted, beside the big month name (two columns
-// keep it to the one module height). Holidays have a dot under the day; the user's own dates
-// (birthday...: settings → ui.dates, never in the code) a ring around it. The left column ends
-// with the next one.
-//   DEC              su mo tu we th fr sa
-//   2026 [wk_51]           1  2  3  4  5
-//                     6  7  8  9 10 11 12
-//                    ...  [17] ...
-//   // christmas_eve   ...      24 25 ...
-//   in_7d             ...
+// Calendar, small: the month over six weeks, today inverted. Holidays have a dot under the
+// day; the user's own dates (birthday...: settings → ui.dates, never in the code) a ring around
+// it. The header counts down to the next one (its name is the tooltip).
+//   DEC              • in_6d
+//   su mo tu we th fr sa
+//         1  2  3  4  5
+//    6  7  8 ...
 import { setTerm, term } from "../../ui/term";
 import { el, everyTick, setText } from "../dom";
 import type { ModuleDef } from "../types";
@@ -68,20 +65,15 @@ const calendar: ModuleDef = {
   id: "calendar",
   name: "calendar",
   order: 60,
-  w: 16,
-  h: 8,
+  w: 8,
+  h: 7,
   card: true,
   mount(host) {
     host.classList.add("mod-calendar");
     const month = el("span", "display month");
-    const year = term("");
-    const week = term("");
-    const sub = el("div", "row cal-sub");
-    sub.append(year, week);
-    const next = term("", "next", "div");
-    const when = term("", "when", "div");
-    const side = el("div", "cal-side");
-    side.append(month, sub, next, when);
+    const next = term("", "dim");
+    const head = el("div", "row");
+    head.append(month, next);
 
     const grid = el("div", "cal-grid");
     for (const d of DAYS) grid.append(term(d, "dow"));
@@ -90,7 +82,7 @@ const calendar: ModuleDef = {
       grid.append(c);
       return c;
     });
-    host.append(side, grid);
+    host.append(head, grid);
 
     let mine: Record<string, string> = {};
     /** What's on a date: the user's own date first, then a holiday. */
@@ -108,7 +100,6 @@ const calendar: ModuleDef = {
       const y = now.getFullYear();
       const m = now.getMonth();
       setText(month, now.toLocaleDateString("en-US", { month: "short" }).toUpperCase());
-      setTerm(year, String(y));
       const first = new Date(y, m, 1).getDay();
       const count = new Date(y, m + 1, 0).getDate();
       // Always six weeks (the card never changes height); the neighbouring months' days are faint.
@@ -125,25 +116,21 @@ const calendar: ModuleDef = {
         c.classList.toggle("today", inMonth && day === now.getDate());
         c.classList.toggle("past", inMonth && day < now.getDate());
       });
-      // ISO week of today.
-      const t = new Date(Date.UTC(y, m, now.getDate()));
-      const dow = t.getUTCDay() || 7;
-      t.setUTCDate(t.getUTCDate() + 4 - dow);
-      const wk = Math.ceil(((t.getTime() - Date.UTC(t.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7);
-      setTerm(week, `[wk_${wk}]`);
       // The next date worth knowing about (today counts), up to a year ahead.
       const start = new Date(y, m, now.getDate());
-      let name = "";
-      let soon = "";
-      for (let i = 0; i <= 366 && !name; i++) {
+      // The header shows how far off it is, marked like the day itself (dot: holiday, ring: the
+      // user's own); its name is the tooltip.
+      let label = "";
+      let title = "";
+      for (let i = 0; i <= 366 && !label; i++) {
         const d = new Date(start.getTime() + i * DAY_MS + DAY_MS / 2); // midday: DST-proof
         const ev = eventOn(d);
         if (!ev) continue;
-        name = `// ${ev.name}`;
-        soon = i === 0 ? "[today]" : i === 1 ? "tomorrow" : `in_${i}d`;
+        label = `${ev.own ? "○" : "•"} ${i === 0 ? "[today]" : `in_${i}d`}`;
+        title = ev.name.replace(/_/g, " ");
       }
-      setTerm(next, name);
-      setTerm(when, soon);
+      setTerm(next, label);
+      next.title = title;
     };
     const stop = everyTick(render);
     return {

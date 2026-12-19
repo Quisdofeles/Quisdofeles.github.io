@@ -1,10 +1,9 @@
-// Weather (the sky sits in the header so the card keeps the one module height):
-//   ~ partly_cloudy                 @shiremanstown_
-//                                    hi:42° | lo:27°
-//   32 °f                        feels:26° | hum:71%
-//                               wind:8mph | rain:10%
-//                                sun:07:21-16:38
-//   fri 44/30          sat 41/28          sun 38/25
+// Weather, small and near-square:
+//   ~ partly_cloudy        @shiremanstown_
+//   32 °f           hi:42° | lo:27°
+//                         feels:26°
+//                          rain:10%
+//   fri 44/30    sat 41/28    sun 38/25
 import type { Weather } from "../../bridge";
 import { setTerm, term } from "../../ui/term";
 import { deg, el, handle, setText } from "../dom";
@@ -35,8 +34,8 @@ const weather: ModuleDef = {
   id: "weather",
   name: "weather",
   order: 40,
-  w: 16,
-  h: 8,
+  w: 10,
+  h: 7,
   card: true,
   needs: { weather: true },
   mount(host) {
@@ -50,11 +49,10 @@ const weather: ModuleDef = {
     const left = el("div", "val");
     left.append(temp, term("°f"));
     const range = term("hi:--° | lo:--°");
-    const feel = term("feels:--° | hum:--%");
-    const wind = term("wind:--mph | rain:--%");
+    const feel = term("feels:--°");
+    const rain = term("rain:--%");
     const right = el("div", "side");
-    const sun = term("sun:--");
-    right.append(range, feel, wind, sun);
+    right.append(range, feel, rain);
     const hero = el("div", "hero");
     hero.append(left, right);
 
@@ -69,13 +67,12 @@ const weather: ModuleDef = {
         const t = num(w.temp);
         setText(temp, t);
         // Three characters (100, -12) would need a wider card: shrink them to fit this one.
-        temp.style.fontSize = t.length > 2 ? "3.9em" : "";
+        temp.classList.toggle("wide", t.length > 2);
         setTerm(city, handle(w.city));
         setTerm(sky, `~ ${condition(w.code)}`);
         setTerm(range, `hi:${deg(w.hi)} | lo:${deg(w.lo)}`);
-        setTerm(feel, `feels:${deg(w.feels)} | hum:${num(w.humidity, "%")}`);
-        setTerm(wind, `wind:${num(w.wind)}mph | rain:${num(w.rain, "%")}`);
-        setTerm(sun, w.sunrise && w.sunset ? `sun:${w.sunrise}-${w.sunset}` : "sun:--");
+        setTerm(feel, `feels:${deg(w.feels)}`);
+        setTerm(rain, `rain:${num(w.rain, "%")}`);
         const dayName = (iso: string) => new Date(`${iso}T12:00`).toLocaleDateString("en-US", { weekday: "short" }).toLowerCase();
         const next = w.days ?? [];
         days.forEach((t, i) => {

@@ -4,15 +4,15 @@
 // they fill it exactly. Modules are one gutter apart and a module in a corner is one gutter
 // from both screen edges: every gap on screen is the same GRID.gutter.
 //
-// Every module is MODULE_ROWS tall (user asked: one height, widths fit the content) and keeps
-// its one size: no resizing, the same text size everywhere. Modules that touch edge to edge
+// Every module is MODULE_ROWS tall (user asked: one height, small, near-square; widths fit the
+// content) and keeps its one size: no resizing, the same text size everywhere. Modules that touch edge to edge
 // are drawn as one card (see merge.ts).
 import type { PlacedModule } from "../bridge";
 import { findModule } from "./registry";
 
 export const GRID = { unit: 24, gutter: 16 };
 /** The one module height, in grid rows. */
-export const MODULE_ROWS = 8;
+export const MODULE_ROWS = 7;
 
 export interface Rect {
   x: number;
@@ -107,8 +107,8 @@ export function defaultLayout(g: Grid): PlacedModule[] {
 
 const size = (id: string) => findModule(id)!;
 
-/** Which sizes a saved layout was made with: 2 = one height, no resizing (v0.8). */
-const FIT = 2 as const;
+/** Which sizes a saved layout was made with: 3 = small near-square cards, one height (v0.9). */
+export const FIT = 3 as const;
 /** Default sizes before v0.7 (no `fit`), when every module card was sized alike. */
 const SIZES_V06: Record<string, { w: number; h: number }> = {
   wordmark: { w: 12, h: 4 },
@@ -127,9 +127,20 @@ const SIZES_V07: Record<string, { w: number; h: number }> = {
   focus: { w: 14, h: 8 },
   network: { w: 14, h: 7 },
 };
+/** Default sizes in v0.8 (`fit: 2`): one height (8 rows), wide cards. */
+const SIZES_V08: Record<string, { w: number; h: number }> = {
+  wordmark: { w: 23, h: 8 },
+  datetime: { w: 22, h: 8 },
+  weather: { w: 16, h: 8 },
+  system: { w: 34, h: 8 },
+  now_playing: { w: 20, h: 8 },
+  calendar: { w: 16, h: 8 },
+  focus: { w: 14, h: 8 },
+};
 
 /**
- * Module sizes changed (v0.7: fitted to content; v0.8: one height, no resizing). A layout saved
+ * Module sizes changed (v0.7: fitted to content; v0.8: one height, no resizing; v0.9: small
+ * near-square cards). A layout saved
  * with older sizes is converted once: each module takes its new size and keeps the corner it's
  * nearest to (a module flush with the right edge stays flush), and modules that were stacked
  * edge to edge stay touching (so they still read as one card).
@@ -144,7 +155,7 @@ function refit(g: Grid, layout: PlacedModule[]): PlacedModule[] {
       if (d) items.push({ m, old: boxOf(m)!, now: boxOf(m)!, right: false, bottom: false });
       continue;
     }
-    const was = (m.fit === 1 ? SIZES_V07 : SIZES_V06)[m.id] ?? { w: d.w, h: d.h };
+    const was = (m.fit === 2 ? SIZES_V08 : m.fit === 1 ? SIZES_V07 : SIZES_V06)[m.id] ?? { w: d.w, h: d.h };
     // A module the user had resized keeps its old footprint for working out where it goes.
     const old = { x: m.x, y: m.y, w: m.w ?? was.w, h: m.h ?? was.h };
     const { w, h } = d;

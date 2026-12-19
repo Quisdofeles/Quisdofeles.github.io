@@ -89,7 +89,7 @@ export interface PlacedModule {
   h?: number;
   /** Which module sizes the layout was saved with (1: v0.7, 2: v0.8 one height); older saves
    *  are converted (layout.ts → refit). */
-  fit?: 1 | 2;
+  fit?: 1 | 2 | 3;
 }
 
 export interface Weather {

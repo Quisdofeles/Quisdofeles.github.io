@@ -1,8 +1,9 @@
 // Focus timer (pomodoro): pick a length, start, pause, reset. Click-only.
-//   > focus_timer                          [running]
+//   > focus             [running]
 //   18:42
-//   ━━━━━━━━━━━━━━━━━━──────────
-//   1 5 10 15 [30]                 ./pause  ./reset
+//   [██████████▓░░░░░░░░░░]
+//   1 5 10 15 [30]
+//   ./pause            ./reset
 // When it reaches zero the card pulses until reset or started again.
 import { setTerm, term, cmd } from "../../ui/term";
 import { Bar, clock, el, setText } from "../dom";
@@ -14,23 +15,21 @@ const focus: ModuleDef = {
   id: "focus",
   name: "focus_timer",
   order: 80,
-  w: 14,
-  h: 8,
+  w: 9,
+  h: 7,
   card: true,
   mount(host) {
     host.classList.add("mod-focus");
     const state = term("[idle]");
     const head = el("div", "row");
-    head.append(term("> focus_timer"), state);
+    head.append(term("> focus"), state);
     const big = el("span", "display big");
     const hero = el("div", "hero");
     hero.append(big);
     const bar = new Bar();
     const chips = el("div", "chips");
-    const actions = el("div", "chips");
-    const foot = el("div", "row foot");
-    foot.append(chips, actions);
-    host.append(head, hero, bar.el, foot);
+    const actions = el("div", "row actions");
+    host.append(head, hero, bar.el, chips, actions);
 
     let minutes = 30;
     let left = minutes * 60; // seconds left when not running
