@@ -100,13 +100,22 @@ fn thumb_key(id: &str, stamp: &str) -> String {
 /// Move one media file to the Recycle Bin (so a mistaken delete can be undone).
 #[tauri::command]
 pub fn delete_media(app: AppHandle, id: String) -> bool {
-    use windows_sys::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
     // Only a file inside the media folder (or one of its presentation folders).
     let Some(rel) = safe_rel(&id) else { return false };
     let path = media_dir().join(rel);
     if !path.is_file() {
         return false;
     }
+    let ok = recycle(&path);
+    if ok {
+        let _ = app.emit("substrate:config", ());
+    }
+    ok
+}
+
+/// A file or folder to the Recycle Bin.
+fn recycle(path: &Path) -> bool {
+    use windows_sys::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
     let mut from: Vec<u16> = path.as_os_str().to_string_lossy().encode_utf16().collect();
     from.extend([0, 0]); // double-null-terminated list
     let mut op = SHFILEOPSTRUCTW {
@@ -119,7 +128,114 @@ pub fn delete_media(app: AppHandle, id: String) -> bool {
         hNameMappings: std::ptr::null_mut(),
         lpszProgressTitle: std::ptr::null(),
     };
-    let ok = unsafe { SHFileOperationW(&mut op) } == 0 && !path.exists();
+    unsafe { SHFileOperationW(&mut op) == 0 && !path.exists() }
+}
+
+// ---------- presentations (folders), made and filled from the carousel ----------
+
+/// A folder name the user typed: trimmed, nothing that could be a path, at most 48 chars.
+fn clean_folder(name: &str) -> Option<String> {
+    let n: String = name.trim().chars().filter(|c| !"\\/:*?\"<>|".contains(*c) && !c.is_control()).take(48).collect();
+    let n = n.trim().trim_end_matches('.').to_string();
+    (!n.is_empty() && n != "." && n != "..").then_some(n)
+}
+
+/// "name.ext", or "name (2).ext" if that's taken.
+fn unique(dir: &Path, file: &str) -> PathBuf {
+    let p = Path::new(file);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut dest = dir.join(file);
+    let mut n = 2;
+    while dest.exists() {
+        dest = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    dest
+}
+
+/// Make a presentation folder: the given name, or "presentation_NN" (the next free number).
+#[tauri::command]
+pub fn create_folder(name: Option<String>) -> Option<String> {
+    let dir = media_dir();
+    let name = match name.as_deref().and_then(clean_folder) {
+        Some(n) => n,
+        None => (1..1000).map(|i| format!("presentation_{i:02}")).find(|n| !dir.join(n).exists())?,
+    };
+    let path = dir.join(&name);
+    if path.exists() {
+        return None;
+    }
+    std::fs::create_dir(&path).ok()?;
+    Some(name)
+}
+
+/// Put a media file into a presentation. The original stays where it is: the folder gets a
+/// hard link to the same file (no extra disk space), or a copy if a link isn't possible.
+/// Returns the new item's id.
+#[tauri::command]
+pub fn add_to_folder(id: String, folder: String) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::CreateHardLinkW;
+    let src = media_dir().join(safe_rel(&id)?);
+    let dir = media_dir().join(safe_rel(&folder).filter(|p| p.components().count() == 1)?);
+    if !src.is_file() || !dir.is_dir() {
+        return None;
+    }
+    let file = src.file_name()?.to_string_lossy().to_string();
+    let dest = unique(&dir, &file);
+    let w = |p: &Path| p.as_os_str().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let linked = unsafe { CreateHardLinkW(w(&dest).as_ptr(), w(&src).as_ptr(), std::ptr::null()) } != 0;
+    if !linked {
+        std::fs::copy(&src, &dest).ok()?;
+    }
+    Some(format!("{folder}/{}", dest.file_name()?.to_string_lossy()))
+}
+
+/// Rename a presentation, carrying its settings (and its items' settings) to the new name.
+#[tauri::command]
+pub fn rename_folder(app: AppHandle, from: String, to: String) -> Option<String> {
+    let to = clean_folder(&to)?;
+    safe_rel(&from).filter(|p| p.components().count() == 1)?;
+    if to == from {
+        return Some(to);
+    }
+    let dir = media_dir();
+    if dir.join(&to).exists() {
+        return None;
+    }
+    std::fs::rename(dir.join(&from), dir.join(&to)).ok()?;
+    let (old, new) = (format!("{from}/"), format!("{to}/"));
+    crate::update_settings(&app, |s| {
+        let ui = &mut s.ui;
+        // Keys: the presentation's own settings, and "folder/file" entries of its items.
+        for section in ["presentations", "wallpapers", "fit"] {
+            let Some(map) = ui.get_mut(section).and_then(|v| v.as_object_mut()) else { continue };
+            let keys: Vec<String> = map.keys().filter(|k| **k == from || k.starts_with(&old)).cloned().collect();
+            for k in keys {
+                let v = map.remove(&k).unwrap();
+                let nk = if k == from { to.clone() } else { format!("{new}{}", &k[old.len()..]) };
+                map.insert(nk, v);
+            }
+        }
+        if let Some(all) = ui.get_mut("monitors").and_then(|m| m.get_mut("all")).and_then(|a| a.as_object_mut()) {
+            if all.get("presentation").and_then(|v| v.as_str()) == Some(from.as_str()) {
+                all.insert("presentation".into(), serde_json::Value::String(to.clone()));
+            }
+            if let Some(m) = all.get("media").and_then(|v| v.as_str()).and_then(|m| m.strip_prefix(&old)).map(str::to_string) {
+                all.insert("media".into(), serde_json::Value::String(format!("{new}{m}")));
+            }
+        }
+    });
+    let _ = app.emit("substrate:config", ());
+    Some(to)
+}
+
+/// A presentation folder (and what's in it) to the Recycle Bin.
+#[tauri::command]
+pub fn delete_folder(app: AppHandle, folder: String) -> bool {
+    let Some(rel) = safe_rel(&folder).filter(|p| p.components().count() == 1) else { return false };
+    let path = media_dir().join(rel);
+    let ok = path.is_dir() && recycle(&path);
     if ok {
         let _ = app.emit("substrate:config", ());
     }
@@ -227,10 +343,10 @@ pub fn save_thumb(app: AppHandle, id: String, stamp: String, jpeg: Vec<u8>, meta
     Some(path.to_string_lossy().to_string())
 }
 
-/// Open the Windows file picker and copy the chosen files into the media folder.
-/// Returns the ids of the copied files.
+/// Open the Windows file picker and copy the chosen files into the media folder (or into a
+/// presentation folder). Returns the ids of the copied files.
 #[tauri::command]
-pub async fn add_media(app: AppHandle) -> Vec<String> {
+pub async fn add_media(app: AppHandle, folder: Option<String>) -> Vec<String> {
     let all: Vec<&str> = IMAGE.iter().chain(VIDEO).chain(SHADER).chain(SCENE).copied().collect();
     // The picker must appear in front even though the click came from the desktop.
     crate::foreground::allow();
@@ -245,7 +361,12 @@ pub async fn add_media(app: AppHandle) -> Vec<String> {
         .add_filter("Scenes (JS)", SCENE)
         .blocking_pick_files();
     let Some(files) = picked else { return Vec::new() };
-    let dir = media_dir();
+    let sub = folder.as_deref().and_then(safe_rel).filter(|p| p.components().count() == 1);
+    let dir = match &sub {
+        Some(p) => media_dir().join(p),
+        None => media_dir(),
+    };
+    let prefix = sub.as_ref().map(|_| format!("{}/", folder.as_deref().unwrap_or_default())).unwrap_or_default();
     let mut added = Vec::new();
     for f in files {
         let Ok(src) = f.into_path() else { continue };
@@ -265,7 +386,7 @@ pub async fn add_media(app: AppHandle) -> Vec<String> {
         if !dest.exists() && std::fs::copy(&src, &dest).is_err() {
             continue;
         }
-        added.push(dest.file_name().unwrap().to_string_lossy().to_string());
+        added.push(format!("{prefix}{}", dest.file_name().unwrap().to_string_lossy()));
     }
     added
 }

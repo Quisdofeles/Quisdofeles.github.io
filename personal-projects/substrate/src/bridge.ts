@@ -234,7 +234,14 @@ export const api = {
   listMedia: () => invoke<MediaItem[]>("list_media"),
   /** The presentation's current video reached its end (videoToEnd). */
   videoEnded: (media: string) => invoke("presentation_video_ended", { media }),
-  addMedia: () => invoke<string[]>("add_media"),
+  /** File picker: copies into the media folder, or into a presentation folder. */
+  addMedia: (folder: string | null = null) => invoke<string[]>("add_media", { folder }),
+  /** A new presentation folder (null: "presentation_NN"). Returns its name. */
+  createFolder: (name: string | null) => invoke<string | null>("create_folder", { name }),
+  /** Put a wallpaper in a presentation (a hard link: no extra space). Returns the new id. */
+  addToFolder: (id: string, folder: string) => invoke<string | null>("add_to_folder", { id, folder }),
+  renameFolder: (from: string, to: string) => invoke<string | null>("rename_folder", { from, to }),
+  deleteFolder: (folder: string) => invoke<boolean>("delete_folder", { folder }),
   saveThumb: (id: string, stamp: string, jpeg: Uint8Array, meta: object) =>
     invoke<string | null>("save_thumb", { id, stamp, jpeg: Array.from(jpeg), meta }),
 };

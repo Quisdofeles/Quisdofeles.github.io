@@ -77,6 +77,8 @@ class Wall {
   private panel: OpenPanel | null = null;
   private mixer: Mixer | null = null;
   private tEditor: TransitionEditor | null = null;
+  /** Typing a folder name in the carousel (window in front). */
+  private typing = false;
   /** What this window is showing, to notice changes made on another monitor. */
   private shown = { media: null as string | null, effect: "", layers: "" };
 
@@ -422,7 +424,7 @@ class Wall {
       a.chip?.remove();
       a.chip = null;
       // The mixer brings the window forward itself; the chip is for Ctrl+Alt+Space.
-      if (front && !this.mixer && !this.tEditor) {
+      if (front && !this.mixer && !this.tEditor && !this.typing) {
         const chip = document.createElement("div");
         chip.className = "front-chip glass";
         chip.append(term("// in_front"), cmd("./send_back", () => void api.toggleFront()));
@@ -456,6 +458,17 @@ class Wall {
       currentId: this.view().media,
       presentation: this.view().presentation,
       applyFolder: (folder) => void this.startPresentation(folder),
+      typing: (on) => {
+        this.typing = on;
+        void api.setFront(on);
+      },
+      folderDeleted: (folder) => {
+        if (this.view().presentation !== folder) return;
+        delete this.view().presentation;
+        this.view().media = null;
+        this.saveView();
+        void this.showCurrent();
+      },
       apply: (item) => {
         this.view().media = item.id;
         // An item inside a folder starts that presentation from it; anything else ends one.

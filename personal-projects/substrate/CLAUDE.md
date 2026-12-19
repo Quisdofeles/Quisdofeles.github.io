@@ -80,6 +80,11 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   All chips, click-only; saves at once.
 - Presentations: a folder in the media folder (one level; ids "folder/file", `media.rs → safe_rel`).
   Folder card = its first 3 thumbs stacked; click (centred) starts it, `./open` browses, `<- back`.
+  Built in the app (user asked): `./add_to` under a top-level wallpaper → a row of folders +
+  `+ new_presentation` (auto `presentation_NN`); the item goes in as a HARD LINK (no extra space,
+  copy if linking fails), the original stays. Inside a folder: `+ add_media` picks into it,
+  `./remove` (Recycle Bin, the link only). Folder card: `./rename` (typing, window in front;
+  Rust moves the folder's settings keys) and `./delete` (folder to the Recycle Bin).
   The clock is in Rust (`presentation.rs`): it writes the next item to `ui.monitors.all.media`,
   so monitors stay in sync (user asked); it stops only while EVERY wallpaper is paused
   (`AppState.all_paused`). videoToEnd: the page reports a video's loop (VideoSource onEnd).

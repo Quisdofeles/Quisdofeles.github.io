@@ -359,6 +359,10 @@ pub fn run() {
             media::save_thumb,
             media::add_media,
             media::delete_media,
+            media::create_folder,
+            media::add_to_folder,
+            media::rename_folder,
+            media::delete_folder,
             presentation::presentation_video_ended,
         ])
         .setup(|app| {

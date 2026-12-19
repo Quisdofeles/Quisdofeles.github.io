@@ -5,13 +5,17 @@
 // A folder is a presentation: its card shows a few of its items stacked; clicking it (centred)
 // starts the presentation, ./open browses its items (<- back returns). Picking an item inside
 // starts the presentation from that item.
+//
+// Building presentations here: ./add_to under a wallpaper puts it in a presentation (or a new
+// one); inside a folder, + add_media picks files straight into it and ./remove takes one out;
+// a folder card has ./rename (typing: the window comes in front) and ./delete.
 // Under the centre card: ./settings opens that wallpaper's settings (effect, entrance, exit,
 // connect, fit: ui/wallpaper_settings.ts) in a panel below; ./delete (asks once:
 // > confirm_delete) removes the file to the Recycle Bin.
 import { api, fileUrl, mediaUrl, type MediaItem } from "../bridge";
 import { makeThumb, subtitle } from "../media/library";
 import type { Rect } from "../modules/layout";
-import { setTerm, termHtml } from "./term";
+import { cmd, setTerm, term, termHtml } from "./term";
 import { WallpaperSettingsPanel, type SettingsHost } from "./wallpaper_settings";
 
 export interface SwitcherHost {
@@ -23,6 +27,10 @@ export interface SwitcherHost {
   applyFolder(folder: string): void;
   /** The presentation running, if any. */
   presentation: string | null | undefined;
+  /** Typing a folder name: bring the window in front (true) or send it back. */
+  typing(on: boolean): void;
+  /** A presentation folder went to the Recycle Bin. */
+  folderDeleted(folder: string): void;
   /** A media file was deleted (to the Recycle Bin). */
   deleted(id: string): void;
   onClose(): void;
@@ -50,6 +58,9 @@ export class Switcher {
   private preview: HTMLVideoElement | null = null;
   private closed = false;
   private settings: WallpaperSettingsPanel | null = null;
+  /** The ./add_to panel and the item it's for. */
+  private addTo: { el: HTMLElement; id: string; added: Set<string> } | null = null;
+  private renaming = false;
 
   constructor(private root: HTMLElement, private host: SwitcherHost) {}
 
@@ -98,7 +109,7 @@ export class Switcher {
     this.cards = [];
     const { w, h } = this.sizes();
     // New media is added at the top level only.
-    const all: (MediaItem | typeof ADD)[] = this.browsing ? [...this.items] : [...this.items, ADD];
+    const all: (MediaItem | typeof ADD)[] = [...this.items, ADD];
     all.forEach((item, i) => {
       const card = document.createElement("div");
       card.className = "card" + (item === ADD ? " add" : "");
@@ -229,11 +240,14 @@ export class Switcher {
 
   private updateCaption() {
     const item = this.items[this.index];
+    if (this.addTo && this.addTo.id !== item?.id) this.closeAddTo();
+    if (this.renaming) this.endRename();
     this.settings?.show(item ?? null);
     this.settings?.el.classList.toggle("gone", !item);
     this.fitLift();
     if (!item) {
-      this.caption.innerHTML = `<div class="name t">${termHtml("> add_media")}</div><div class="sub t">${termHtml("images | videos | shaders | 3d_scenes")}</div>`;
+      const where = this.browsing ? ` to ${this.browsing}/` : "";
+      this.caption.innerHTML = `<div class="name t">${termHtml(`> add_media${where}`)}</div><div class="sub t">${termHtml("images | videos | shaders | 3d_scenes")}</div>`;
       this.actions.style.display = "none";
       return;
     }
@@ -258,47 +272,168 @@ export class Switcher {
       });
       this.actions.append(b);
     };
-    if (this.browsing && !this.confirming) button("<- back", false, () => void this.browse(null));
-    if (!this.confirming) {
-      const s = document.createElement("button");
-      s.className = "cmd t" + (this.settings ? " on" : "");
-      setTerm(s, this.settings ? "> settings" : "./settings");
-      s.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.toggleSettings();
-        this.renderActions(item);
-      });
-      this.actions.append(s);
-    }
-    if (item.kind === "folder") {
-      button("./open", false, () => void this.browse(item.name));
-      return; // a folder is never deleted from here
-    }
-    const b = document.createElement("button");
-    b.className = "cmd t" + (this.confirming ? " on" : "");
-    setTerm(b, this.confirming ? "> confirm_delete" : "./delete");
-    b.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (!this.confirming) {
-        this.confirming = true;
-        this.renderActions(item);
-      } else void this.remove(item);
-    });
-    this.actions.append(b);
+    const folder = item.kind === "folder";
     if (this.confirming) {
-      const c = document.createElement("button");
-      c.className = "cmd t";
-      setTerm(c, "./keep");
-      c.addEventListener("click", (e) => {
-        e.stopPropagation();
+      // Asks once: delete a file or folder (Recycle Bin), or take an item out of a presentation.
+      const what = folder ? "> confirm_delete_folder" : this.browsing ? "> confirm_remove" : "> confirm_delete";
+      button(what, true, () => (folder ? void this.removeFolder(item) : void this.remove(item)));
+      button("./keep", false, () => {
         this.confirming = false;
         this.renderActions(item);
       });
-      this.actions.append(c);
+      return;
+    }
+    const ask = () => {
+      this.confirming = true;
+      this.renderActions(item);
+    };
+    if (this.browsing) button("<- back", false, () => void this.browse(null));
+    button(this.settings ? "> settings" : "./settings", !!this.settings, () => {
+      this.closeAddTo();
+      this.toggleSettings();
+      this.renderActions(item);
+    });
+    if (folder) {
+      button("./open", false, () => void this.browse(item.name));
+      button("./rename", this.renaming, () => this.startRename(item));
+      button("./delete", false, ask);
+    } else if (this.browsing) {
+      button("./remove", false, ask);
+    } else {
+      button(this.addTo ? "> add_to" : "./add_to", !!this.addTo, () => {
+        if (this.addTo) this.closeAddTo();
+        else this.openAddTo(item);
+        this.renderActions(item);
+      });
+      button("./delete", false, ask);
     }
   }
 
+  // ---------- ./add_to: put a wallpaper in a presentation ----------
+  private openAddTo(item: MediaItem) {
+    if (this.settings) this.toggleSettings();
+    const el = document.createElement("div");
+    el.className = "ws-panel glass add-to";
+    for (const t of ["mousedown", "click", "wheel"] as const) el.addEventListener(t, (e) => e.stopPropagation());
+    // Folders that already have it (same file name) show as added.
+    const has = this.all.filter((m) => m.kind === "folder" && this.inside(m.name).some((x) => x.id === `${m.name}/${item.id}`));
+    this.addTo = { el, id: item.id, added: new Set(has.map((m) => m.name)) };
+    this.el.append(el);
+    const { h } = this.sizes();
+    el.style.top = `calc(50% + ${h / 2 + 104}px)`;
+    this.renderAddTo(item);
+    this.host.settingsShown(true);
+  }
+
+  private renderAddTo(item: MediaItem) {
+    const a = this.addTo;
+    if (!a) return;
+    a.el.innerHTML = "";
+    const row = document.createElement("div");
+    row.className = "ws-row";
+    row.append(term("// add_to", "ws-label"));
+    const chips = document.createElement("div");
+    chips.className = "ws-chips";
+    const add = async (folder: string) => {
+      const id = await api.addToFolder(item.id, folder).catch(() => null);
+      if (!id || this.closed) return;
+      a.added.add(folder);
+      this.all = await api.listMedia();
+      this.renderAddTo(item);
+      this.refreshFolderCards();
+    };
+    for (const f of this.all.filter((m) => m.kind === "folder")) {
+      const done = a.added.has(f.name);
+      chips.append(cmd(done ? `[${f.name}] added` : f.name, () => !done && void add(f.name), done ? "on" : ""));
+    }
+    chips.append(
+      cmd("+ new_presentation", async () => {
+        const name = await api.createFolder(null).catch(() => null);
+        if (name) await add(name);
+      }),
+    );
+    row.append(chips);
+    a.el.append(row);
+  }
+
+  private closeAddTo() {
+    if (!this.addTo) return;
+    this.addTo.el.remove();
+    this.addTo = null;
+    this.host.settingsShown(false);
+  }
+
+  /** Folder cards show how many items they have: redraw them after adding. */
+  private refreshFolderCards() {
+    const before = this.items.map((m) => m.id);
+    this.items = this.all.filter((m) => (m.folder ?? null) === this.browsing);
+    if (this.items.map((m) => m.id).join("|") !== before.join("|")) {
+      // A new folder: rebuild the row, keeping the centre card.
+      const id = before[this.index];
+      this.index = Math.max(0, this.items.findIndex((m) => m.id === id));
+      this.build();
+    } else this.items.forEach((m, i) => m.kind === "folder" && this.fillCard(this.cards[i], m));
+    void this.fillThumbs();
+  }
+
+  // ---------- ./rename a folder (typing) ----------
+  private startRename(item: MediaItem) {
+    if (this.renaming) return;
+    this.renaming = true;
+    this.host.typing(true);
+    const name = this.caption.querySelector<HTMLElement>(".name")!;
+    name.innerHTML = "";
+    const field = document.createElement("label");
+    field.className = "name-field rename";
+    const input = document.createElement("input");
+    input.value = item.name;
+    input.spellcheck = false;
+    input.maxLength = 48;
+    field.append(term(">"), input);
+    name.append(field);
+    for (const t of ["mousedown", "click"] as const) field.addEventListener(t, (e) => e.stopPropagation());
+    let done = false;
+    const finish = async (save: boolean) => {
+      if (done) return;
+      done = true;
+      const to = input.value.trim();
+      this.endRename();
+      if (save && to && to !== item.name) {
+        const renamed = await api.renameFolder(item.name, to).catch(() => null);
+        if (renamed && !this.closed) {
+          await this.load(`${renamed}/`);
+          return;
+        }
+      }
+      this.updateCaption();
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") void finish(true);
+      if (e.key === "Escape") void finish(false);
+      e.stopPropagation();
+    });
+    input.addEventListener("blur", () => void finish(true));
+    setTimeout(() => input.focus(), 50);
+    this.renderActions(item);
+  }
+
+  private endRename() {
+    if (!this.renaming) return;
+    this.renaming = false;
+    this.host.typing(false);
+  }
+
+  private async removeFolder(item: MediaItem) {
+    this.confirming = false;
+    const ok = await api.deleteFolder(item.name).catch(() => false);
+    if (this.closed) return;
+    if (ok) this.host.folderDeleted(item.name);
+    const next = this.items[this.index + 1] ?? this.items[this.index - 1];
+    await this.load(next?.id ?? null);
+  }
+
   private toggleSettings() {
+    if (!this.settings) this.closeAddTo();
     if (this.settings) {
       this.settings.el.remove();
       this.settings = null;
@@ -360,7 +495,7 @@ export class Switcher {
   }
 
   private async add() {
-    const added = await api.addMedia();
+    const added = await api.addMedia(this.browsing);
     if (this.closed) return;
     await this.showAdded(added);
   }
@@ -381,6 +516,7 @@ export class Switcher {
     if (this.closed) return;
     this.closed = true;
     this.preview?.pause();
+    this.endRename();
     this.el.remove(); // removes the backdrop blur too: zero cost when closed
     this.host.onClose();
   }
