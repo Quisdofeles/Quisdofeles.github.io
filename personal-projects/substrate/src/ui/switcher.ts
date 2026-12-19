@@ -2,6 +2,9 @@
 // The media keeps playing full size underneath; the backdrop blur exists only while open.
 //
 // Scroll or click a side card to spin. Click the centre card to apply. Click empty space to close.
+// A folder is a presentation: its card shows a few of its items stacked; clicking it (centred)
+// starts the presentation, ./open browses its items (<- back returns). Picking an item inside
+// starts the presentation from that item.
 // Under the centre card: ./settings opens that wallpaper's settings (effect, entrance, exit,
 // connect, fit: ui/wallpaper_settings.ts) in a panel below; ./delete (asks once:
 // > confirm_delete) removes the file to the Recycle Bin.
@@ -16,6 +19,10 @@ export interface SwitcherHost {
   area: Rect;
   currentId: string | null | undefined;
   apply(item: MediaItem): void;
+  /** Start a presentation (a folder card). */
+  applyFolder(folder: string): void;
+  /** The presentation running, if any. */
+  presentation: string | null | undefined;
   /** A media file was deleted (to the Recycle Bin). */
   deleted(id: string): void;
   onClose(): void;
@@ -34,6 +41,10 @@ export class Switcher {
   private confirming = false;
   private cards: HTMLElement[] = [];
   private items: MediaItem[] = [];
+  /** Everything listed (top level, folders, and what's in them). */
+  private all: MediaItem[] = [];
+  /** The folder being browsed (./open), or null for the top level. */
+  private browsing: string | null = null;
   private index = 0;
   private lastWheel = 0;
   private preview: HTMLVideoElement | null = null;
@@ -67,8 +78,11 @@ export class Switcher {
   }
 
   private async load(selectId: string | null) {
-    this.items = await api.listMedia();
-    const i = this.items.findIndex((m) => m.id === selectId);
+    this.all = await api.listMedia();
+    this.items = this.all.filter((m) => (m.folder ?? null) === this.browsing);
+    let i = this.items.findIndex((m) => m.id === selectId);
+    // At the top level, an item inside a folder selects its folder's card.
+    if (i < 0 && selectId?.includes("/")) i = this.items.findIndex((m) => m.id === `${selectId.split("/")[0]}/`);
     this.index = i >= 0 ? i : 0;
     this.build();
     void this.fillThumbs();
@@ -83,7 +97,8 @@ export class Switcher {
     this.rail.innerHTML = "";
     this.cards = [];
     const { w, h } = this.sizes();
-    const all: (MediaItem | typeof ADD)[] = [...this.items, ADD];
+    // New media is added at the top level only.
+    const all: (MediaItem | typeof ADD)[] = this.browsing ? [...this.items] : [...this.items, ADD];
     all.forEach((item, i) => {
       const card = document.createElement("div");
       card.className = "card" + (item === ADD ? " add" : "");
@@ -100,6 +115,9 @@ export class Switcher {
           this.layout();
         } else if (item === ADD) {
           void this.add();
+        } else if (item.kind === "folder") {
+          this.host.applyFolder(item.name);
+          this.close();
         } else {
           this.host.apply(item);
           this.close();
@@ -114,7 +132,22 @@ export class Switcher {
     this.layout();
   }
 
+  /** The items of a folder, in the order the presentation plays them. */
+  private inside(folder: string) {
+    return this.all.filter((m) => m.folder === folder);
+  }
+
   private fillCard(card: HTMLElement, item: MediaItem) {
+    if (item.kind === "folder") {
+      // A few of its items, stacked like a deck.
+      const thumbs = this.inside(item.name).filter((m) => m.thumb).slice(0, 3);
+      card.classList.add("folder");
+      card.innerHTML = thumbs.length
+        ? thumbs.map((m, i) => `<img class="stack s${i}" src="${fileUrl(m.thumb!)}" alt="">`).reverse().join("")
+        : `<div class="placeholder"><span class="t">${termHtml("// empty_folder")}</span></div>`;
+      card.insertAdjacentHTML("beforeend", `<div class="folder-tag t">${termHtml(`// presentation [${item.size}]`)}</div>`);
+      return;
+    }
     if (item.thumb) {
       card.innerHTML = `<img src="${fileUrl(item.thumb)}" alt="">`;
     } else {
@@ -125,6 +158,18 @@ export class Switcher {
   private async fillThumbs() {
     for (const [i, item] of this.items.entries()) {
       if (this.closed) return;
+      if (item.kind === "folder") {
+        // Its first few items need thumbnails for the stack.
+        let made = false;
+        for (const m of this.inside(item.name).slice(0, 3)) {
+          if (m.thumb || m.kind === "scene") continue;
+          m.thumb = await makeThumb(m);
+          made ||= !!m.thumb;
+          if (this.closed) return;
+        }
+        if (made) this.fillCard(this.cards[i], item);
+        continue;
+      }
       if (item.thumb || item.kind === "scene") continue;
       const thumb = await makeThumb(item);
       if (thumb) {
@@ -184,7 +229,7 @@ export class Switcher {
 
   private updateCaption() {
     const item = this.items[this.index];
-    this.settings?.show(item?.id ?? null);
+    this.settings?.show(item ?? null);
     this.settings?.el.classList.toggle("gone", !item);
     this.fitLift();
     if (!item) {
@@ -193,14 +238,27 @@ export class Switcher {
       return;
     }
     this.caption.innerHTML = `<div class="name t"></div><div class="sub t"></div>`;
-    setTerm(this.caption.querySelector<HTMLElement>(".name")!, `> ${item.name}`);
-    setTerm(this.caption.querySelector<HTMLElement>(".sub")!, subtitle(item));
+    const folder = item.kind === "folder";
+    const running = folder && this.host.presentation === item.name ? " | [running]" : "";
+    setTerm(this.caption.querySelector<HTMLElement>(".name")!, `> ${this.browsing ? `${this.browsing}/` : ""}${item.name}${folder ? "/" : ""}`);
+    setTerm(this.caption.querySelector<HTMLElement>(".sub")!, subtitle(item) + running);
     this.renderActions(item);
   }
 
   private renderActions(item: MediaItem) {
     this.actions.style.display = "flex";
     this.actions.innerHTML = "";
+    const button = (text: string, on: boolean, click: () => void) => {
+      const b = document.createElement("button");
+      b.className = "cmd t" + (on ? " on" : "");
+      setTerm(b, text);
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        click();
+      });
+      this.actions.append(b);
+    };
+    if (this.browsing && !this.confirming) button("<- back", false, () => void this.browse(null));
     if (!this.confirming) {
       const s = document.createElement("button");
       s.className = "cmd t" + (this.settings ? " on" : "");
@@ -211,6 +269,10 @@ export class Switcher {
         this.renderActions(item);
       });
       this.actions.append(s);
+    }
+    if (item.kind === "folder") {
+      button("./open", false, () => void this.browse(item.name));
+      return; // a folder is never deleted from here
     }
     const b = document.createElement("button");
     b.className = "cmd t" + (this.confirming ? " on" : "");
@@ -249,7 +311,7 @@ export class Switcher {
         if (item) this.renderActions(item);
       });
       this.el.append(this.settings.el);
-      this.settings.show(this.items[this.index]?.id ?? null);
+      this.settings.show(this.items[this.index] ?? null);
       const { h } = this.sizes();
       this.settings.el.style.top = `calc(50% + ${h / 2 + 104}px)`;
     }
@@ -265,6 +327,15 @@ export class Switcher {
       lift = Math.max(0, bottom - (this.host.area.height - 28));
     }
     this.el.style.setProperty("--lift", `${Math.ceil(lift)}px`);
+  }
+
+  /** Into a folder (./open), or back out to the top level (null). */
+  private async browse(folder: string | null) {
+    const from = this.browsing;
+    this.browsing = folder;
+    const current = this.host.currentId ?? null;
+    // Inside: start at what's playing if it's in there. Back out: on the folder's card.
+    await this.load(folder ? (current?.startsWith(`${folder}/`) ? current : null) : from ? `${from}/` : null);
   }
 
   private async remove(item: MediaItem) {

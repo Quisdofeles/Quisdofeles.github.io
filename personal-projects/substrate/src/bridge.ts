@@ -25,12 +25,15 @@ export interface WallInfo {
 export interface MediaItem {
   id: string;
   name: string;
-  kind: MediaKind;
+  /** "folder": a presentation (id "name/", size = how many items). */
+  kind: MediaKind | "folder";
   path: string;
   size: number;
   stamp: string;
   thumb: string | null;
   meta: { duration?: number; width?: number; height?: number } | null;
+  /** The presentation folder this item is in (null: top level). */
+  folder: string | null;
 }
 
 export interface Metrics {
@@ -75,6 +78,9 @@ export interface ViewConfig {
   /** Before v0.10: the effect every wallpaper shared (now each wallpaper has its own,
    *  WallpaperSettings.effect; this one was copied to every wallpaper once). */
   effect?: string;
+  /** The presentation (folder) running, if any: `media` is then its item on screen, and the
+   *  app moves it on (presentation.rs). */
+  presentation?: string;
   /** Parked: transitions aren't picked in the UI right now; media switches crossfade. */
   transition?: string;
   /** Before v0.4: frame-slot widgets. Kept only so older versions still read their settings. */
@@ -92,6 +98,20 @@ export interface WallpaperSettings {
    *  early, by `overlap` (0–1) of the exit. */
   connect?: "sequence" | "overlap";
   overlap?: number;
+}
+
+export const CYCLE_PRESETS = [30, 60, 300, 900, 3600] as const;
+
+/** A presentation's settings (ui.presentations[folder]), from its ./settings tab. */
+export interface PresentationSettings {
+  /** Between items: a transition preset id (as exit and entrance), or ""/missing = each
+   *  wallpaper's own transitions. */
+  transition?: string;
+  /** Seconds per item (default 300). */
+  interval?: number;
+  order?: "in_order" | "shuffle";
+  /** Videos play to their end before moving on. */
+  videoToEnd?: boolean;
 }
 
 /** A module on a monitor, in grid units from the top-left of the monitor's work area. */
@@ -138,6 +158,8 @@ export interface UiConfig {
   transitions: Record<string, TransitionPreset>;
   /** Each wallpaper's own settings, by media id (fit stays in `fit`). */
   wallpapers: Record<string, WallpaperSettings>;
+  /** Each presentation's settings, by folder name. */
+  presentations: Record<string, PresentationSettings>;
   /** Module layout per monitor key (never "span:..."). */
   modules: Record<string, PlacedModule[]>;
   flags: Record<string, boolean>;
@@ -166,6 +188,7 @@ export const api = {
       presets: c?.presets ?? {},
       transitions: c?.transitions ?? {},
       wallpapers: c?.wallpapers ?? {},
+      presentations: c?.presentations ?? {},
       modules: c?.modules ?? {},
       flags: c?.flags ?? {},
       ring: c?.ring === true,
@@ -174,7 +197,7 @@ export const api = {
     };
   },
   /** Save one entry of a section (null deletes it). Every window hears substrate:config. */
-  saveUi: (section: "presets" | "transitions" | "wallpapers" | "modules" | "flags" | "look" | "dates", key: string, value: unknown) =>
+  saveUi: (section: "presets" | "transitions" | "wallpapers" | "presentations" | "modules" | "flags" | "look" | "dates", key: string, value: unknown) =>
     invoke("save_ui_config", { section, key, value: value ?? null }),
   saveView: (key: string, value: ViewConfig) => invoke("save_ui_config", { section: "monitors", key, value }),
   saveFit: (media: string, fit: FitMode) => invoke("save_ui_config", { section: "fit", key: media, value: fit }),
@@ -192,7 +215,10 @@ export const api = {
   deleteMedia: (id: string) => invoke<boolean>("delete_media", { id }),
   setMetricsWanted: (wanted: boolean) => invoke("set_metrics_wanted", { wanted }),
   enableCpuTemp: () => invoke<boolean>("enable_cpu_temp"),
+  /** Every media file, each folder (kind "folder") and the files in folders. */
   listMedia: () => invoke<MediaItem[]>("list_media"),
+  /** The presentation's current video reached its end (videoToEnd). */
+  videoEnded: (media: string) => invoke("presentation_video_ended", { media }),
   addMedia: () => invoke<string[]>("add_media"),
   saveThumb: (id: string, stamp: string, jpeg: Uint8Array, meta: object) =>
     invoke<string | null>("save_thumb", { id, stamp, jpeg: Array.from(jpeg), meta }),

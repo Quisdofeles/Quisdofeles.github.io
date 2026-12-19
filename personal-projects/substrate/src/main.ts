@@ -10,7 +10,7 @@
 // fit. Per monitor: module layout.
 import "@fontsource/share-tech-mono/400.css";
 import "./ui/styles.css";
-import { api, events, type WallpaperSettings, type FitMode, type MediaItem, type Metrics, type NowPlaying, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
+import { api, events, type PresentationSettings, type WallpaperSettings, type FitMode, type MediaItem, type Metrics, type NowPlaying, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
 import { clonePreset, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
 import { ModuleLayer } from "./modules/host";
 import { FIT, defaultLayout, gridFor, type Rect } from "./modules/layout";
@@ -125,9 +125,16 @@ class Wall {
     this.config.wallpapers[media] = next;
     void api.saveUi("wallpapers", media, next);
   }
-  /** Switching from one wallpaper to another: the old one's exit and connect, the new one's entrance. */
+  /**
+   * Switching from one wallpaper to another: the old one's exit and connect, the new one's
+   * entrance. Inside a presentation set to one transition, that one plays both ways instead.
+   */
   private planFor(from: string | null, to: string | null): TransitionPlan {
     const t = this.config.transitions;
+    const pres = this.view().presentation;
+    const shared = pres && this.config.presentations[pres]?.transition;
+    if (shared && t[shared] && to?.startsWith(`${pres}/`) && (!from || from.startsWith(`${pres}/`)))
+      return { exit: from ? t[shared] : null, entrance: t[shared], connect: "sequence", overlap: 0 };
     const a = this.wallpaper(from);
     const b = this.wallpaper(to);
     return {
@@ -147,7 +154,7 @@ class Wall {
     const shared = this.view().effect;
     if (shared && this.config.presets[shared]) {
       for (const m of this.media) {
-        if (this.config.wallpapers[m.id]?.effect !== undefined) continue;
+        if (m.kind === "folder" || this.config.wallpapers[m.id]?.effect !== undefined) continue;
         this.config.wallpapers[m.id] = { ...this.config.wallpapers[m.id], effect: shared };
         await api.saveUi("wallpapers", m.id, this.config.wallpapers[m.id]);
       }
@@ -275,7 +282,13 @@ class Wall {
     this.shown.layers = JSON.stringify(layers);
     this.viewport.layers = layers;
     this.setGlassBlur(layers);
-    const ok = await this.viewport.show(createSource(found), layers, found ? this.fitFor(found.id) : "fill", plan);
+    // A presentation set to let videos finish hears when this one reaches its end.
+    const onEnd = () => {
+      const now = this.view();
+      if (found && now.media === found.id && now.presentation && this.config.presentations[now.presentation]?.videoToEnd)
+        void api.videoEnded(found.id);
+    };
+    const ok = await this.viewport.show(createSource(found, onEnd), layers, found ? this.fitFor(found.id) : "fill", plan);
     if (!ok && found) console.warn("[substrate] could not show", found.id);
     for (const a of this.areas) a.hint.style.display = found ? "none" : "grid";
   }
@@ -438,8 +451,13 @@ class Wall {
     const sw = new Switcher(area.el, {
       area: { x: 0, y: 0, width: area.rect.width, height: area.rect.height },
       currentId: this.view().media,
+      presentation: this.view().presentation,
+      applyFolder: (folder) => void this.startPresentation(folder),
       apply: (item) => {
         this.view().media = item.id;
+        // An item inside a folder starts that presentation from it; anything else ends one.
+        if (item.folder) this.view().presentation = item.folder;
+        else delete this.view().presentation;
         this.saveView();
         if (!this.media.some((m) => m.id === item.id)) this.media.push(item);
         void this.showCurrent();
@@ -476,11 +494,33 @@ class Wall {
         },
         fit: (id) => this.fitFor(id),
         setFit: (id, fit) => this.setFit(id, fit),
+        presentation: (folder) => this.config.presentations[folder] ?? {},
+        setPresentation: (folder, patch) => {
+          const next: PresentationSettings = { ...this.config.presentations[folder], ...patch };
+          if (next.transition === "") delete next.transition;
+          this.config.presentations[folder] = next;
+          void api.saveUi("presentations", folder, next);
+        },
       },
     });
     const panel: OpenPanel = { kind: "media", area, close: () => sw.close() };
     this.setPanel(panel);
     void sw.open();
+  }
+
+  /** A folder picked in the carousel: show its first item (a random one when shuffled); the app's
+   *  presentation clock moves it on from there. */
+  private async startPresentation(folder: string) {
+    this.media = await api.listMedia();
+    const items = this.media.filter((m) => m.folder === folder);
+    if (!items.length) return;
+    const shuffle = this.config.presentations[folder]?.order === "shuffle";
+    const first = shuffle ? items[Math.floor(Math.random() * items.length)] : items[0];
+    this.view().media = first.id;
+    this.view().presentation = folder;
+    this.saveView();
+    void this.showCurrent();
+    this.syncSpan();
   }
 
   private openEffects(area: Area, picked: string | null = null) {

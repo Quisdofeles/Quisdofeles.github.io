@@ -14,6 +14,7 @@ mod updates;
 mod wallpaper;
 mod weather;
 mod nowplaying;
+mod presentation;
 
 use settings::{FullscreenPause, Settings};
 use std::collections::HashMap;
@@ -346,6 +347,7 @@ pub fn run() {
             media::save_thumb,
             media::add_media,
             media::delete_media,
+            presentation::presentation_video_ended,
         ])
         .setup(|app| {
             build_tray(app)?;
@@ -363,6 +365,7 @@ pub fn run() {
                 updates::check_on_launch(handle.clone());
             }
             sync_menu(&handle);
+            presentation::start(handle.clone());
             Ok(())
         })
         .build(tauri::generate_context!())

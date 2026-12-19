@@ -1,14 +1,22 @@
-// One wallpaper's settings: a glass panel under the carousel's centre card (./settings).
+// Settings for the carousel's centre card: a glass panel under it (./settings). Two tabs:
 //
-//   // effect    [none] ascii_fine led_matrix ...
-//   // entrance  [quick_fade] ascii_ramp glitch_slice ...
-//   // exit      [quick_fade] ...
-//   // connect   [sequence] overlap   <- 50% ->
-//   // fit       [fill] fit stretch
+//   [wallpaper]      one wallpaper's own settings
+//     // effect    [none] ascii_fine led_matrix ...
+//     // entrance  [quick_fade] ascii_ramp glitch_slice ...
+//     // exit      [quick_fade] ...
+//     // connect   [sequence] overlap   <- 50% ->
+//     // fit       [fill] fit stretch
 //
-// Every row is click-only. Changes save at once (and show at once when this is the wallpaper
-// on screen). Editing a preset (./effects, ./transitions) changes every wallpaper using it.
-import type { FitMode, WallpaperSettings } from "../bridge";
+//   [presentation]   a folder's settings (a folder card, or an item inside one)
+//     // transition  [own] ascii_ramp ...       (own = each wallpaper's own transitions)
+//     // cycle       [30s] 1m 5m 15m 1h   <- 5m ->
+//     // order       [in_order] shuffle
+//     // videos      [x] play_to_end
+//
+// A folder card has only the presentation tab, a top-level file only the wallpaper tab.
+// Every row is click-only. Changes save at once (and show at once when it's on screen).
+// Editing a preset (./effects, ./transitions) changes every wallpaper using it.
+import { CYCLE_PRESETS, type FitMode, type MediaItem, type PresentationSettings, type WallpaperSettings } from "../bridge";
 import { cmd, term } from "./term";
 
 export interface SettingsHost {
@@ -18,91 +26,150 @@ export interface SettingsHost {
   set(media: string, patch: Partial<WallpaperSettings>): void;
   fit(media: string): FitMode;
   setFit(media: string, fit: FitMode): void;
+  presentation(folder: string): PresentationSettings;
+  setPresentation(folder: string, patch: Partial<PresentationSettings>): void;
 }
+
+type Tab = "wallpaper" | "presentation";
+type Choice = { id: string; name: string };
 
 const FITS: FitMode[] = ["fill", "fit", "stretch"];
 const OVERLAP_STEP = 0.1;
+export const DEFAULT_CYCLE = 300;
+
+/** 45s, 2m30s, 5m, 1h30m */
+export function cycleLabel(secs: number) {
+  if (secs < 60) return `${secs}s`;
+  if (secs < 3600) return secs % 60 ? `${Math.floor(secs / 60)}m${secs % 60}s` : `${secs / 60}m`;
+  const m = Math.round((secs % 3600) / 60);
+  return m ? `${Math.floor(secs / 3600)}h${m}m` : `${secs / 3600}h`;
+}
+
+/** The cycle steppers: finer steps for short times. */
+function stepCycle(secs: number, dir: 1 | -1) {
+  const size = (v: number) => (v < 60 ? 5 : v < 600 ? 30 : v < 3600 ? 300 : 1800);
+  const next = dir > 0 ? secs + size(secs) : secs - size(secs - 1);
+  return Math.max(5, Math.min(6 * 3600, next));
+}
 
 export class WallpaperSettingsPanel {
   readonly el = document.createElement("div");
+  private tabs = document.createElement("div");
   private body = document.createElement("div");
-  private media: string | null = null;
+  private item: MediaItem | null = null;
+  private tab: Tab = "wallpaper";
 
   constructor(private host: SettingsHost, onClose: () => void) {
     this.el.className = "ws-panel glass";
     for (const t of ["mousedown", "click", "wheel"] as const) this.el.addEventListener(t, (e) => e.stopPropagation());
     const head = document.createElement("div");
     head.className = "ws-head";
-    head.append(term("[wallpaper]", "hi"), cmd("./close", () => onClose()));
+    this.tabs.className = "ws-tabs";
+    head.append(this.tabs, cmd("./close", () => onClose()));
     this.body.className = "ws-body";
     this.el.append(head, this.body);
   }
 
-  /** Show the settings of this media (null: nothing to set, e.g. the add card). */
-  show(media: string | null) {
-    this.media = media;
+  /** Show the settings of this item (null: nothing to set, e.g. the add card). */
+  show(item: MediaItem | null) {
+    this.item = item;
+    if (item?.kind === "folder") this.tab = "presentation";
+    else if (item && !item.folder) this.tab = "wallpaper";
     this.render();
   }
 
   private render() {
+    this.tabs.innerHTML = "";
     this.body.innerHTML = "";
-    const id = this.media;
-    if (!id) return;
+    const item = this.item;
+    if (!item) return;
+    const tabs: Tab[] = item.kind === "folder" ? ["presentation"] : item.folder ? ["wallpaper", "presentation"] : ["wallpaper"];
+    for (const t of tabs) {
+      const on = t === this.tab;
+      this.tabs.append(
+        cmd(on ? `[${t}]` : t, () => {
+          this.tab = t;
+          this.render();
+        }, on ? "on" : ""),
+      );
+    }
+    if (this.tab === "presentation") this.presentationRows(item.kind === "folder" ? item.name : item.folder!);
+    else this.wallpaperRows(item.id);
+  }
+
+  private wallpaperRows(id: string) {
     const s = this.host.get(id);
-    const ids = (list: { id: string; name: string }[]) => list.filter((p) => p.id);
-    this.row("// effect", [{ id: "", name: "none" }, ...ids(this.host.effects())], s.effect ?? "", (v) => this.host.set(id, { effect: v }));
-    const ts = [{ id: "", name: "quick_fade" }, ...ids(this.host.transitions())];
+    this.row("// effect", [{ id: "", name: "none" }, ...this.host.effects()], s.effect ?? "", (v) => this.host.set(id, { effect: v }));
+    const ts = [{ id: "", name: "quick_fade" }, ...this.host.transitions()];
     this.row("// entrance", ts, s.entrance ?? "", (v) => this.host.set(id, { entrance: v }));
     this.row("// exit", ts, s.exit ?? "", (v) => this.host.set(id, { exit: v }));
     const connect = s.connect ?? "sequence";
-    const conn = this.row(
-      "// connect",
-      [
-        { id: "sequence", name: "sequence" },
-        { id: "overlap", name: "overlap" },
-      ],
-      connect,
-      (v) => this.host.set(id, { connect: v as WallpaperSettings["connect"] }),
+    const conn = this.row("// connect", [{ id: "sequence", name: "sequence" }, { id: "overlap", name: "overlap" }], connect, (v) =>
+      this.host.set(id, { connect: v as WallpaperSettings["connect"] }),
     );
     if (connect === "overlap") {
-      // How much of the exit the next entrance overlaps, in 10% steps (click-only).
-      const amount = Math.round((s.overlap ?? 0.5) * 100);
-      const val = term(`${amount}%`, "ws-val");
+      // How much of the exit the next entrance overlaps, in 10% steps.
+      const now = s.overlap ?? 0.5;
       const step = (d: number) => {
-        const next = Math.max(OVERLAP_STEP, Math.min(1, Math.round(((s.overlap ?? 0.5) + d) * 10) / 10));
-        this.host.set(id, { overlap: next });
+        this.host.set(id, { overlap: Math.max(OVERLAP_STEP, Math.min(1, Math.round((now + d) * 10) / 10)) });
         this.render();
       };
-      conn.append(cmd("<-", () => step(-OVERLAP_STEP)), val, cmd("->", () => step(OVERLAP_STEP)));
+      conn.append(cmd("<-", () => step(-OVERLAP_STEP)), term(`${Math.round(now * 100)}%`, "ws-val"), cmd("->", () => step(OVERLAP_STEP)));
     }
-    this.row(
-      "// fit",
-      FITS.map((f) => ({ id: f, name: f })),
-      this.host.fit(id),
-      (v) => this.host.setFit(id, v as FitMode),
+    this.row("// fit", FITS.map((f) => ({ id: f, name: f })), this.host.fit(id), (v) => this.host.setFit(id, v as FitMode));
+  }
+
+  private presentationRows(folder: string) {
+    const p = this.host.presentation(folder);
+    const set = (patch: Partial<PresentationSettings>) => this.host.setPresentation(folder, patch);
+    this.row("// transition", [{ id: "", name: "own" }, ...this.host.transitions()], p.transition ?? "", (v) => set({ transition: v }));
+    const secs = p.interval ?? DEFAULT_CYCLE;
+    const cycle = this.row(
+      "// cycle",
+      CYCLE_PRESETS.map((s) => ({ id: String(s), name: cycleLabel(s) })),
+      String(secs),
+      (v) => set({ interval: Number(v) }),
+      true,
+    );
+    const step = (dir: 1 | -1) => {
+      set({ interval: stepCycle(secs, dir) });
+      this.render();
+    };
+    cycle.append(cmd("<-", () => step(-1)), term(cycleLabel(secs), "ws-val"), cmd("->", () => step(1)));
+    this.row("// order", [{ id: "in_order", name: "in_order" }, { id: "shuffle", name: "shuffle" }], p.order ?? "in_order", (v) =>
+      set({ order: v as PresentationSettings["order"] }),
+    );
+    const videos = this.row("// videos", [], "", () => {});
+    const on = !!p.videoToEnd;
+    videos.append(
+      cmd(`${on ? "[x]" : "[ ]"} play_to_end`, () => {
+        set({ videoToEnd: !on });
+        this.render();
+      }, on ? "on" : ""),
     );
   }
 
-  /** A label and a chip per choice; the chosen one reads [name]. */
-  private row(label: string, choices: { id: string; name: string }[], value: string, pick: (id: string) => void): HTMLElement {
+  /** A label and a chip per choice; the chosen one reads [name]. An unknown value marks the
+   *  first choice (a deleted preset = none), unless `exact` (a cycle set by the steppers). */
+  private row(label: string, choices: Choice[], value: string, pick: (id: string) => void, exact = false): HTMLElement {
     const r = document.createElement("div");
     r.className = "ws-row";
     r.append(term(label, "ws-label"));
     const chips = document.createElement("div");
     chips.className = "ws-chips";
-    const known = choices.some((c) => c.id === value) ? value : "";
+    const known = choices.some((c) => c.id === value) ? value : exact ? null : choices[0]?.id;
     for (const c of choices) {
       const on = c.id === known;
-      const b = cmd(on ? `[${c.name}]` : c.name, () => {
-        if (on) return;
-        pick(c.id);
-        this.render();
-      }, on ? "on" : "");
-      chips.append(b);
+      chips.append(
+        cmd(on ? `[${c.name}]` : c.name, () => {
+          if (on) return;
+          pick(c.id);
+          this.render();
+        }, on ? "on" : ""),
+      );
     }
     r.append(chips);
     this.body.append(r);
     return chips;
   }
 }
-

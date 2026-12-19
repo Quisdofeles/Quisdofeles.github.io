@@ -1,7 +1,10 @@
 import { uploadTexture } from "../gl";
 import type { Source } from "../types";
 
-/** A looping, always-silent video. Uploads to the GPU only when a new video frame exists. */
+/**
+ * A looping, always-silent video. Uploads to the GPU only when a new video frame exists.
+ * `onEnd` hears every time it reaches its end and starts over (presentations: videoToEnd).
+ */
 export class VideoSource implements Source {
   readonly kind = "video" as const;
   readonly animated = false; // event-driven: new video frame → requestFrame()
@@ -14,7 +17,9 @@ export class VideoSource implements Source {
   private paused = false;
   private requestFrame: () => void = () => {};
 
-  constructor(private url: string) {}
+  private lastTime = 0;
+
+  constructor(private url: string, private onEnd?: () => void) {}
 
   async init(gl: WebGL2RenderingContext, requestFrame: () => void) {
     this.requestFrame = requestFrame;
@@ -41,7 +46,10 @@ export class VideoSource implements Source {
   }
 
   private watchFrames() {
-    const onFrame = () => {
+    const onFrame = (_: number, meta: VideoFrameCallbackMetadata) => {
+      // Back near the start after being further on: it looped (it reached its end).
+      if (meta.mediaTime + 0.5 < this.lastTime) this.onEnd?.();
+      this.lastTime = meta.mediaTime;
       this.dirty = true;
       this.requestFrame();
       this.video.requestVideoFrameCallback(onFrame);

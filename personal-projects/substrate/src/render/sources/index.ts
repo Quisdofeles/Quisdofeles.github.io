@@ -14,17 +14,19 @@ import { SceneSource } from "./scene";
 import { ShaderSource } from "./shader";
 import { VideoSource } from "./video";
 
-export function createSource(item: MediaItem | null): Source {
+export function createSource(item: MediaItem | null, onVideoEnd?: () => void): Source {
   if (!item) return new EmptySource();
   const url = mediaUrl(item);
   switch (item.kind) {
     case "image":
       return new ImageSource(url);
     case "video":
-      return new VideoSource(url);
+      return new VideoSource(url, onVideoEnd);
     case "shader":
       return new ShaderSource(url);
     case "scene":
       return new SceneSource(url);
+    default:
+      return new EmptySource(); // a folder is never shown itself
   }
 }

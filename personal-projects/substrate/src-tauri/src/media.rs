@@ -1,4 +1,5 @@
 //! The media library: files in %USERPROFILE%\Substrate, plus a thumbnail cache.
+//! A folder in there is a presentation (presentation.rs): its files have ids "folder/file".
 //!
 //! Kinds: image (png/jpg/webp/gif/bmp/avif), video (mp4/webm/mov/m4v/mkv),
 //! shader (.glsl/.frag, Shadertoy-style) and scene (.js module, e.g. Three.js).
@@ -28,6 +29,26 @@ pub struct MediaItem {
     pub thumb: Option<String>,
     /// Extra info saved with the thumbnail (e.g. video duration, size).
     pub meta: Option<serde_json::Value>,
+    /// The presentation folder this file is in (None: top level). A folder itself is listed
+    /// as kind "folder" with id "name/" and size = how many items it has.
+    pub folder: Option<String>,
+}
+
+/// A media id as a path inside the media folder: "file" or "folder/file" (one level), never
+/// anything that could leave the folder.
+pub fn safe_rel(id: &str) -> Option<PathBuf> {
+    let parts: Vec<&str> = id.split('/').collect();
+    if parts.is_empty() || parts.len() > 2 {
+        return None;
+    }
+    let mut path = PathBuf::new();
+    for p in parts {
+        if p.is_empty() || p == "." || p == ".." || p.contains(['\\', ':']) {
+            return None;
+        }
+        path.push(p);
+    }
+    Some(path)
 }
 
 pub fn media_dir() -> PathBuf {
@@ -80,11 +101,9 @@ fn thumb_key(id: &str, stamp: &str) -> String {
 #[tauri::command]
 pub fn delete_media(app: AppHandle, id: String) -> bool {
     use windows_sys::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
-    // Only a plain file name inside the media folder.
-    if id.is_empty() || id.contains(['/', '\\', ':']) || id == "." || id == ".." {
-        return false;
-    }
-    let path = media_dir().join(&id);
+    // Only a file inside the media folder (or one of its presentation folders).
+    let Some(rel) = safe_rel(&id) else { return false };
+    let path = media_dir().join(rel);
     if !path.is_file() {
         return false;
     }
@@ -107,11 +126,60 @@ pub fn delete_media(app: AppHandle, id: String) -> bool {
     ok
 }
 
+/// Every media file: the top level, each folder (as a "folder" entry) and the files in it.
 #[tauri::command]
 pub fn list_media(app: AppHandle) -> Vec<MediaItem> {
     let dir = media_dir();
     let thumbs = thumb_dir(&app);
-    let mut items: Vec<MediaItem> = std::fs::read_dir(&dir)
+    let mut items = files_in(&dir, None, &thumbs);
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !meta.is_dir() || name.starts_with('.') {
+            continue;
+        }
+        let inside = files_in(&entry.path(), Some(&name), &thumbs);
+        items.push(MediaItem {
+            id: format!("{name}/"),
+            name: name.clone(),
+            kind: "folder",
+            path: entry.path().to_string_lossy().to_string(),
+            size: inside.len() as u64,
+            stamp: inside.len().to_string(),
+            thumb: None,
+            meta: None,
+            folder: None,
+        });
+        items.extend(inside);
+    }
+    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    items
+}
+
+/// The ids of a presentation folder's items, in name order.
+pub fn folder_items(folder: &str) -> Vec<(String, &'static str)> {
+    let Some(rel) = safe_rel(folder) else { return Vec::new() };
+    let mut items: Vec<(String, String, &'static str)> = std::fs::read_dir(media_dir().join(rel))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if !e.metadata().ok()?.is_file() {
+                return None;
+            }
+            let kind = kind_of(&path)?;
+            let name = e.file_name().to_string_lossy().to_string();
+            let stem = path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+            Some((stem, format!("{folder}/{name}"), kind))
+        })
+        .collect();
+    items.sort();
+    items.into_iter().map(|(_, id, kind)| (id, kind)).collect()
+}
+
+fn files_in(dir: &Path, folder: Option<&str>, thumbs: &Path) -> Vec<MediaItem> {
+    std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -122,7 +190,11 @@ pub fn list_media(app: AppHandle) -> Vec<MediaItem> {
                 return None;
             }
             let kind = kind_of(&path)?;
-            let id = entry.file_name().to_string_lossy().to_string();
+            let file = entry.file_name().to_string_lossy().to_string();
+            let id = match folder {
+                Some(f) => format!("{f}/{file}"),
+                None => file,
+            };
             let st = stamp(&meta);
             let key = thumb_key(&id, &st);
             let thumb_path = thumbs.join(format!("{key}.jpg"));
@@ -138,11 +210,10 @@ pub fn list_media(app: AppHandle) -> Vec<MediaItem> {
                 stamp: st,
                 thumb: thumb_path.exists().then(|| thumb_path.to_string_lossy().to_string()),
                 meta: meta_json,
+                folder: folder.map(str::to_string),
             })
         })
-        .collect();
-    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    items
+        .collect()
 }
 
 /// Save a thumbnail (JPEG bytes) and its info, made by the frontend.
@@ -217,11 +288,9 @@ pub fn serve(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Ve
 
     let raw = request.uri().path().trim_start_matches('/');
     let name = percent_decode(raw);
-    // A bare file name only: no folders, no "..".
-    if name.is_empty() || name.contains(['/', '\\', ':']) || name.contains("..") {
-        return respond(404);
-    }
-    let path = media_dir().join(&name);
+    // A file in the media folder or one of its presentation folders, nothing else.
+    let Some(rel) = safe_rel(&name) else { return respond(404) };
+    let path = media_dir().join(rel);
     let Ok(mut file) = std::fs::File::open(&path) else { return respond(404) };
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     let mime = mime_of(&path);
