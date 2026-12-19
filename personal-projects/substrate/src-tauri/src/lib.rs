@@ -3,6 +3,7 @@
 //! auto-pause, media library, system metrics, updates.
 //! The visuals and on-wallpaper UI live in the web frontend (../src), rendered with WebGL2.
 
+mod app_usage;
 mod desktop;
 mod foreground;
 mod input;
@@ -34,6 +35,8 @@ pub struct AppState {
     pub geometry: Mutex<Vec<wallpaper::WallGeometry>>,
     /// Per wallpaper window label: does it show widgets that need system metrics?
     pub metrics_wanted: Mutex<HashMap<String, bool>>,
+    /// Windows showing an app_usage module (Substrate's own usage is sampled only then).
+    pub app_metrics_wanted: Mutex<HashMap<String, bool>>,
     /// Per wallpaper window label: does it show the weather module?
     pub weather_wanted: Mutex<HashMap<String, bool>>,
     pub all_paused: AtomicBool,
@@ -142,6 +145,13 @@ fn set_metrics_wanted(window: WebviewWindow, state: tauri::State<AppState>, want
 
 /// Page diagnostics (visible when running from a terminal).
 #[tauri::command]
+fn set_app_metrics_wanted(window: WebviewWindow, state: tauri::State<AppState>, wanted: bool) {
+    if let Ok(mut m) = state.app_metrics_wanted.lock() {
+        m.insert(window.label().to_string(), wanted);
+    }
+}
+
+#[tauri::command]
 fn log(window: WebviewWindow, msg: String) {
     eprintln!("[page {}] {msg}", window.label());
 }
@@ -223,6 +233,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         walls: Mutex::new(HashMap::new()),
         geometry: Mutex::new(Vec::new()),
         metrics_wanted: Mutex::new(HashMap::new()),
+        app_metrics_wanted: Mutex::new(HashMap::new()),
         weather_wanted: Mutex::new(HashMap::new()),
         all_paused: AtomicBool::new(false),
         front: AtomicBool::new(false),
@@ -336,6 +347,7 @@ pub fn run() {
             set_span,
             toggle_front,
             set_metrics_wanted,
+            set_app_metrics_wanted,
             set_front,
             set_edit_mode,
             set_weather_wanted,

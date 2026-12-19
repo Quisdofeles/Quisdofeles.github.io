@@ -39,6 +39,8 @@ pub struct Metrics {
     pub uptime_secs: u64,
     /// Network throughput over the last second (all physical adapters together).
     pub net: Option<Net>,
+    /// What Substrate itself uses (only while an app_usage module is shown).
+    pub app: Option<crate::app_usage::AppUsage>,
 }
 
 #[derive(Serialize, Clone)]
@@ -135,6 +137,7 @@ pub fn spawn(app: AppHandle) {
             let mut disks: Vec<Drive> = Vec::new();
             let mut tick = 0u64;
             let mut net_last: Option<(u64, u64, std::time::Instant)> = None;
+            let mut sampler: Option<crate::app_usage::Sampler> = None;
             loop {
                 std::thread::sleep(Duration::from_secs(1));
                 let state = app.state::<AppState>();
@@ -161,13 +164,31 @@ pub fn spawn(app: AppHandle) {
 
                 // CPU usage from the change in system times since last sample.
                 let now = system_times();
+                let mut system_delta = None;
                 if let (Some((i0, t0)), Some((i1, t1))) = (last, now) {
                     let total = t1.saturating_sub(t0);
+                    system_delta = Some(total);
                     if total > 0 {
                         m.cpu_usage = Some(100.0 * (1.0 - (i1.saturating_sub(i0)) as f32 / total as f32));
                     }
                 }
                 last = now;
+
+                let app_wanted = state.app_metrics_wanted.lock().map(|m| m.values().any(|&w| w)).unwrap_or(false);
+                if app_wanted {
+                    let mut usage = sampler.get_or_insert_with(crate::app_usage::Sampler::new).sample(system_delta);
+                    if let Ok(walls) = state.walls.lock() {
+                        let mut list: Vec<_> = walls
+                            .iter()
+                            .map(|(label, w)| crate::app_usage::WallState { label: label.clone(), paused: w.paused })
+                            .collect();
+                        list.sort_by(|a, b| a.label.cmp(&b.label));
+                        usage.walls = list;
+                    }
+                    m.app = Some(usage);
+                } else {
+                    sampler = None;
+                }
 
                 let mut mem: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
                 mem.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;

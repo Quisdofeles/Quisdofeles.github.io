@@ -228,6 +228,8 @@ class Wall {
     await events.onMetrics((m) => {
       this.metrics = m;
       for (const a of this.areas) a.modules.metrics(m);
+      const report = { usage: m.app, ...this.renderer.stats() };
+      for (const a of this.areas) a.modules.app(report);
     });
     await events.onWeather((w) => this.onWeather(w));
     await events.onNowPlaying((n) => {
@@ -338,6 +340,7 @@ class Wall {
     void api.setMetricsWanted(needs.some((n) => n.metrics));
     void api.setWeatherWanted(needs.some((n) => n.weather));
     void api.setNowPlayingWanted(needs.some((n) => n.nowPlaying));
+    void api.setAppMetricsWanted(needs.some((n) => n.app));
   }
 
   // ---------- areas ----------

@@ -160,7 +160,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
     `// weekday  wk_N`, time + [pm] + seconds, `DEC 18` + share of the day, the day as a bar.
   - weather 10×7: `@city_` in the head; temp left; condition (own line, never clipped),
     hi/lo, feels, rain right; next 3 days along the bottom. No graph (user wanted simple).
-  - diagnostics 10×7 (id stays `system` so layouts keep it): one line per reading: cpu, gpu,
+  - diagnostics 14×7 (id stays `system` so layouts keep it; wider than the rest since v0.10.1, user asked): one line per reading: cpu, gpu,
     ram, vram, disk_c, down, up = label, ASCII bar, value, dim extra (temperature, total
     size, or bps). Uptime in the head (`./enable_temp` there instead while cpu temp is off).
     The network module was folded in here in v0.8 (user: "migrate", not a merged double
@@ -173,6 +173,10 @@ map and how to run/release. This file holds the rules that aren't obvious from t
     holidays get a dot (computed per year, Easter included); the user's own dates (`ui.dates`,
     "MM-DD" → name, e.g. their birthday) get a ring (and `○` in the countdown). They live ONLY
     in the settings file: the repo is public, never put personal dates in code.
+  - app_usage 10×7: Substrate's own cpu, gpu, ram, vram (app + its WebView2 processes,
+    `app_usage.rs`: process times, private memory, GPU Engine / GPU Process Memory counters;
+    sampled only while the module is shown) and this window's fps + ms per frame (0 = idle:
+    drawing is on demand); head `live:N/M` = wallpaper windows running.
   - focus_timer 9×7: click-only timer, lengths 1 5 10 15 [30] minutes (user's choice).
   - Starter layout: wordmark top left, date_time + weather stacked top right (merged),
     diagnostics bottom left (`layout.ts → defaultLayout`).

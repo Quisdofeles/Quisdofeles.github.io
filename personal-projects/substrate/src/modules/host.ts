@@ -12,7 +12,7 @@ import { FIT, boxOf, fits, gridFor, nearestFree, pixelRect, settle, type Box, ty
 import { MergedCards } from "./merge";
 import { findModule } from "./registry";
 import { setTerm } from "../ui/term";
-import type { ModuleDef, ModuleInstance } from "./types";
+import type { AppReport, ModuleDef, ModuleInstance } from "./types";
 
 interface Live {
   def: ModuleDef;
@@ -73,6 +73,7 @@ export class ModuleLayer {
       metrics: defs.some((d) => d.needs?.metrics),
       weather: defs.some((d) => d.needs?.weather),
       nowPlaying: defs.some((d) => d.needs?.nowPlaying),
+      app: defs.some((d) => d.needs?.app),
     };
   }
 
@@ -186,6 +187,10 @@ export class ModuleLayer {
 
   weather(w: Weather) {
     for (const l of this.live.values()) l.inst.weather?.(w);
+  }
+
+  app(r: AppReport) {
+    for (const l of this.live.values()) l.inst.app?.(r);
   }
 
   nowPlaying(n: NowPlaying) {

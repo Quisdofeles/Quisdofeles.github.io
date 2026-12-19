@@ -45,7 +45,8 @@ const system: ModuleDef = {
   id: "system",
   name: "diagnostics",
   order: 50,
-  w: 10,
+  // Wider than most (user asked, v0.10): room for the bars.
+  w: 14,
   h: 7,
   card: true,
   needs: { metrics: true },

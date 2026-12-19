@@ -53,6 +53,20 @@ export interface Metrics {
   uptimeSecs: number;
   /** Network throughput over the last second, bytes/s. */
   net?: { downBps: number; upBps: number; kind: "ethernet" | "wifi" | "net" };
+  /** What Substrate itself uses (only while an app_usage module is shown). */
+  app?: AppUsage;
+}
+
+/** Substrate's own share of the machine: the app plus its WebView2 processes. */
+export interface AppUsage {
+  /** % of all cores. */
+  cpu?: number;
+  ramMb?: number;
+  /** The busiest GPU engine's %, from our processes. */
+  gpu?: number;
+  vramMb?: number;
+  processes: number;
+  walls: { label: string; paused: boolean }[];
 }
 
 /** What Windows' media controls report (the now_playing module). */
@@ -214,6 +228,7 @@ export const api = {
   /** Move a media file to the Recycle Bin. */
   deleteMedia: (id: string) => invoke<boolean>("delete_media", { id }),
   setMetricsWanted: (wanted: boolean) => invoke("set_metrics_wanted", { wanted }),
+  setAppMetricsWanted: (wanted: boolean) => invoke("set_app_metrics_wanted", { wanted }),
   enableCpuTemp: () => invoke<boolean>("enable_cpu_temp"),
   /** Every media file, each folder (kind "folder") and the files in folders. */
   listMedia: () => invoke<MediaItem[]>("list_media"),

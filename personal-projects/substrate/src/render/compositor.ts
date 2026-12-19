@@ -334,6 +334,8 @@ export class Renderer {
   private rafId = 0;
   private paused = false;
   private dpr = window.devicePixelRatio || 1;
+  /** Frames drawn and time spent on them (CPU side), for the app_usage module. */
+  private counted = { frames: 0, ms: 0, since: performance.now(), last: 0, gap: Infinity };
 
   constructor(readonly canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -372,9 +374,28 @@ export class Renderer {
     this.rafId = requestAnimationFrame((now) => this.frame(now));
   }
 
+  /** Frames per second and ms per frame since the last call, and the refresh rate seen. */
+  stats() {
+    const c = this.counted;
+    const now = performance.now();
+    const secs = Math.max(0.001, (now - c.since) / 1000);
+    const out = {
+      fps: c.frames / secs,
+      frameMs: c.frames ? c.ms / c.frames : 0,
+      // The shortest gap between back-to-back frames is one refresh.
+      refresh: Number.isFinite(c.gap) ? Math.round(1000 / c.gap) : 60,
+    };
+    Object.assign(c, { frames: 0, ms: 0, since: now });
+    return out;
+  }
+
   private frame(now: number) {
     this.rafId = 0;
     if (this.paused) return;
+    const t0 = performance.now();
+    const c = this.counted;
+    if (c.last && now - c.last > 2) c.gap = Math.min(c.gap, now - c.last);
+    c.last = now;
     const gl = this.gl;
     const w = Math.round(this.canvas.clientWidth * this.dpr);
     const h = Math.round(this.canvas.clientHeight * this.dpr);
@@ -388,6 +409,9 @@ export class Renderer {
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     for (const v of this.viewports) v.render(gl, this.fit, this.copy, this.over, h, now);
+    c.frames++;
+    c.ms += performance.now() - t0;
     if (this.viewports.some((v) => v.busy)) this.requestFrame();
+    else c.last = 0; // idle: the next frame's gap says nothing about the refresh rate
   }
 }
