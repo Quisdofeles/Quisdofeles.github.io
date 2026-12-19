@@ -8,10 +8,11 @@
 //   Effect preset = stack of layers (./effects/stack.ts)  → "composition" result
 //      │
 //      ▼
-//   Transition (outgoing composition, incoming composition, progress) → screen
+//   Transitions (./transitions/): the outgoing composition through its exit, over the
+//   incoming one through its entrance, over black → screen
 //
-// Effects and transitions are independent: any transition works with any effect,
-// because a transition only ever sees two finished composition textures.
+// Effects and transitions are independent: any transition works with any effect, because a
+// transition only ever sees a finished composition (it may animate the effect's settings).
 
 export interface FrameInfo {
   /** Seconds since the viewport started (excludes paused time). */
@@ -54,31 +55,4 @@ export interface Source {
   /** Viewport paused/resumed (stop video decoding etc.). */
   setPaused(paused: boolean): void;
   dispose(gl: WebGL2RenderingContext): void;
-}
-
-/** Context handed to a transition each frame. */
-export interface TransitionContext {
-  /** Outgoing composition (null if there was nothing before). */
-  from: WebGLTexture | null;
-  /** Incoming composition. */
-  to: WebGLTexture;
-  /** 0 → 1 over the transition's duration. */
-  progress: number;
-  /** null = the screen (viewport already set up). */
-  output: RenderTarget | null;
-  frame: FrameInfo;
-}
-
-export interface TransitionInstance {
-  render(gl: WebGL2RenderingContext, ctx: TransitionContext): void;
-  dispose(gl: WebGL2RenderingContext): void;
-}
-
-/** A transition the user can pick. */
-export interface TransitionDef {
-  id: string;
-  name: string;
-  /** Milliseconds. 0 = instant cut. */
-  duration: number;
-  create(gl: WebGL2RenderingContext): TransitionInstance | Promise<TransitionInstance>;
 }

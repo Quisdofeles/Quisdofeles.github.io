@@ -7,12 +7,13 @@
 // target and a blend pass mixes it over the layer below.
 //
 // Settings are read every frame straight from the Layer objects, so the mixer can change
-// them live (and transitions can animate them later) without rebuilding anything. GPU
+// them live without rebuilding anything. Transitions animate them through `overrides`
+// (layer id → settings to use this frame instead), never by touching the saved layers. GPU
 // state is kept per layer id: reordering or toggling layers never recompiles shaders.
 import { FullscreenPass, deleteTarget, ensureTarget } from "../gl";
 import type { FrameInfo, RenderTarget } from "../types";
 import { findEffect, withDefaults } from "./registry";
-import { BLENDS, type EffectInstance, type Layer } from "./types";
+import { BLENDS, type EffectInstance, type Layer, type Params } from "./types";
 
 const BLEND = /* glsl */ `#version 300 es
 precision highp float;
@@ -37,22 +38,28 @@ interface Live {
 }
 
 export class EffectStack {
-  private layers: Layer[] = [];
+  private list: Layer[] = [];
   private live = new Map<string, Live>();
   private ping: RenderTarget | null = null;
   private pong: RenderTarget | null = null;
   private scratch: RenderTarget | null = null;
   private blend: FullscreenPass | null = null;
+  /** Per layer id: settings that win over the layer's own for now (transitions set this per frame). */
+  overrides: Map<string, Params> | null = null;
 
   constructor(private invalidate: () => void) {}
 
   /** Replace the layers (same objects may be passed again after edits: that's fine). */
   setLayers(layers: Layer[]) {
-    this.layers = layers;
+    this.list = layers;
+  }
+
+  get layers(): Layer[] {
+    return this.list;
   }
 
   get animated() {
-    return this.layers.some((l) => {
+    return this.list.some((l) => {
       if (!l.enabled) return false;
       const def = findEffect(l.effect);
       const live = this.live.get(l.id);
@@ -89,10 +96,10 @@ export class EffectStack {
 
   render(gl: WebGL2RenderingContext, input: WebGLTexture, frame: FrameInfo, dpr: number): WebGLTexture {
     // Free GPU state of layers that are gone.
-    const ids = new Set(this.layers.map((l) => l.id));
+    const ids = new Set(this.list.map((l) => l.id));
     for (const id of [...this.live.keys()]) if (!ids.has(id)) this.drop(gl, id);
 
-    const active = this.layers.filter((l) => l.enabled && l.opacity > 0.001 && findEffect(l.effect));
+    const active = this.list.filter((l) => l.enabled && l.opacity > 0.001 && findEffect(l.effect));
     if (active.length === 0) return input;
     const { width: w, height: h } = frame;
     this.ping = ensureTarget(gl, this.ping, w, h);
@@ -104,7 +111,8 @@ export class EffectStack {
       const live = this.instance(gl, layer);
       if (!live) continue;
       const def = findEffect(layer.effect)!;
-      const params = withDefaults(def, layer.params);
+      const over = this.overrides?.get(layer.id);
+      const params = over ? { ...withDefaults(def, layer.params), ...over } : withDefaults(def, layer.params);
       const out = flip ? this.pong! : this.ping!;
       flip = !flip;
       const direct = layer.blend === "normal" && layer.opacity >= 0.999;

@@ -9,11 +9,55 @@ import { FitPass } from "./fit";
 import { ensureTarget, deleteTarget, FullscreenPass } from "./gl";
 import { EffectStack } from "./effects/stack";
 import type { Layer } from "./effects/types";
-import type { FrameInfo, RenderTarget, Source, TransitionDef, TransitionInstance } from "./types";
+import type { FrameInfo, RenderTarget, Source } from "./types";
+import { PresetPlayer } from "./transitions/player";
+import { QUICK_FADE } from "./transitions/registry";
+import type { TransitionPreset } from "./transitions/types";
 
 const COPY = /* glsl */ `#version 300 es
 precision highp float; in vec2 v_uv; out vec4 o; uniform sampler2D u_input;
 void main() { o = texture(u_input, v_uv); }`;
+
+/** The outgoing wallpaper over the incoming one over black (both premultiplied). */
+const OVER = /* glsl */ `#version 300 es
+precision highp float; in vec2 v_uv; out vec4 o;
+uniform sampler2D u_a; uniform sampler2D u_b; uniform bool u_hasA; uniform bool u_hasB;
+void main() {
+  vec4 a = u_hasA ? texture(u_a, v_uv) : vec4(0.0);
+  vec4 b = u_hasB ? texture(u_b, v_uv) : vec4(0.0);
+  o = vec4(a.rgb + (1.0 - a.a) * b.rgb, 1.0);
+}`;
+
+/**
+ * How one wallpaper hands over to the next.
+ *   exit      the outgoing wallpaper's exit (null: none set)
+ *   entrance  the incoming wallpaper's entrance (null: none set)
+ *   connect   sequence: the entrance starts when the exit ends (black in between);
+ *             overlap: it starts `overlap` (0..1) of the way before the exit ends
+ * Neither set: a quick crossfade, straight from one to the other.
+ */
+export interface TransitionPlan {
+  exit: TransitionPreset | null;
+  entrance: TransitionPreset | null;
+  connect: "sequence" | "overlap";
+  overlap: number;
+}
+
+export const NO_PLAN: TransitionPlan = { exit: null, entrance: null, connect: "sequence", overlap: 0.5 };
+
+/** A switch in progress. Times in ms from `start`. */
+interface Run {
+  from: Composition | null;
+  to: Composition;
+  exit: PresetPlayer | null;
+  entrance: PresetPlayer | null;
+  exitLen: number;
+  entStart: number;
+  entLen: number;
+  start: number;
+  /** A preview (same wallpaper out and back in): nothing is disposed at the end. */
+  preview: boolean;
+}
 
 /** Media + fit + effect stack → one finished texture. */
 export class Composition {
@@ -34,6 +78,11 @@ export class Composition {
 
   get animated() {
     return this.source.animated || this.stack.animated;
+  }
+
+  /** Its effect layers (transitions read them to animate their settings). */
+  get layers(): Layer[] {
+    return this.stack.layers;
   }
 
   async init(gl: WebGL2RenderingContext, requestFrame: () => void) {
@@ -68,10 +117,7 @@ export class Viewport {
   /** Rect in device pixels, canvas coordinates (origin top-left). */
   rect = { x: 0, y: 0, width: 1, height: 1 };
   current: Composition | null = null;
-  private incoming: Composition | null = null;
-  private transition: TransitionInstance | null = null;
-  private transitionDef: TransitionDef | null = null;
-  private transitionStart = 0;
+  private run: Run | null = null;
   private startedAt = performance.now();
   private frameCount = 0;
   private lastFrame = 0;
@@ -83,11 +129,11 @@ export class Viewport {
   constructor(private renderer: Renderer) {}
 
   get busy() {
-    return this.incoming !== null || (this.current?.animated ?? false);
+    return this.run !== null || (this.current?.animated ?? false);
   }
 
-  /** Swap in new media, arriving with `def`. */
-  async show(source: Source, layers: Layer[], fit: FitMode, def: TransitionDef) {
+  /** Swap in new media, handing over as `plan` says. */
+  async show(source: Source, layers: Layer[], fit: FitMode, plan: TransitionPlan = NO_PLAN) {
     const gl = this.renderer.gl;
     const gen = ++this.generation;
     const comp = new Composition(source, layers, fit, () => this.renderer.requestFrame());
@@ -103,22 +149,47 @@ export class Viewport {
       return false;
     }
     comp.setPaused(this.paused);
-    // A transition already running? Finish it instantly, then start the new one.
-    if (this.incoming) this.finishTransition();
-    this.transition?.dispose(gl);
-    this.transitionDef = def;
-    this.transition = await def.create(gl);
-    this.incoming = comp;
-    this.transitionStart = performance.now();
+    // A switch already running? Finish it instantly, then start the new one.
+    if (this.run) this.finish();
+    const from = this.current;
+    let exit: PresetPlayer | null = null;
+    let entrance: PresetPlayer | null = null;
+    let entStart = 0;
+    if (!plan.exit && !plan.entrance) {
+      // Nothing set: a quick crossfade, the old one fading out over the new one.
+      if (from) exit = new PresetPlayer(gl, QUICK_FADE);
+      else entrance = new PresetPlayer(gl, QUICK_FADE);
+    } else {
+      // A side that isn't set gets the quick fade, so it still goes through black cleanly.
+      if (from) exit = new PresetPlayer(gl, plan.exit ?? QUICK_FADE);
+      entrance = new PresetPlayer(gl, plan.entrance ?? QUICK_FADE);
+      const len = exit?.total ?? 0;
+      entStart = plan.connect === "overlap" ? len * (1 - Math.max(0, Math.min(1, plan.overlap))) : len;
+    }
+    this.run = { from, to: comp, exit, entrance, exitLen: exit?.total ?? 0, entStart, entLen: entrance?.total ?? 0, start: performance.now(), preview: false };
+    this.current = comp;
     this.renderer.requestFrame();
     return true;
+  }
+
+  /** Play a transition preset on what's showing (exit, then entrance), without switching. */
+  preview(preset: TransitionPreset) {
+    const cur = this.current;
+    if (!cur) return;
+    if (this.run) this.finish();
+    const gl = this.renderer.gl;
+    const exit = new PresetPlayer(gl, preset);
+    const entrance = new PresetPlayer(gl, preset);
+    // A short beat of black between, so you can see where one ends and the other begins.
+    const gap = 250;
+    this.run = { from: cur, to: cur, exit, entrance, exitLen: exit.total, entStart: exit.total + gap, entLen: entrance.total, start: performance.now(), preview: true };
+    this.renderer.requestFrame();
   }
 
   /** New effect layers, live (the mixer calls this on every change; no reload, no transition). */
   setLayers(layers: Layer[]) {
     this.layers = layers;
     this.current?.stack.setLayers(layers);
-    this.incoming?.stack.setLayers(layers);
     this.renderer.requestFrame();
   }
   layers: Layer[] = [];
@@ -166,7 +237,6 @@ export class Viewport {
 
   setFit(fit: FitMode) {
     if (this.current) this.current.fit = fit;
-    if (this.incoming) this.incoming.fit = fit;
     this.renderer.requestFrame();
   }
 
@@ -179,17 +249,22 @@ export class Viewport {
       this.lastFrame = 0;
     }
     this.current?.setPaused(paused);
-    this.incoming?.setPaused(paused);
+    if (this.run?.from && this.run.from !== this.current) this.run.from.setPaused(paused);
   }
 
-  private finishTransition() {
+  /** End the switch: the outgoing wallpaper and the players go. */
+  private finish() {
+    const run = this.run;
+    if (!run) return;
     const gl = this.renderer.gl;
-    this.current?.dispose(gl);
-    this.current = this.incoming;
-    this.incoming = null;
+    this.run = null;
+    if (run.from && run.from !== run.to) run.from.dispose(gl);
+    run.to.stack.overrides = null;
+    run.exit?.dispose(gl);
+    run.entrance?.dispose(gl);
   }
 
-  render(gl: WebGL2RenderingContext, fit: FitPass, copy: FullscreenPass, canvasHeight: number, now: number) {
+  render(gl: WebGL2RenderingContext, fit: FitPass, copy: FullscreenPass, over: FullscreenPass, canvasHeight: number, now: number) {
     const f: FrameInfo = {
       time: (now - this.startedAt) / 1000,
       dt: this.lastFrame ? (now - this.lastFrame) / 1000 : 0,
@@ -200,35 +275,52 @@ export class Viewport {
       mouseY: this.mouse.y,
     };
     this.lastFrame = now;
+    const dpr = window.devicePixelRatio || 1;
+    const present = () => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(this.rect.x, canvasHeight - (this.rect.y + this.rect.height), f.width, f.height);
+    };
 
-    const from = this.current?.render(gl, fit, f) ?? null;
-    const to = this.incoming?.render(gl, fit, f) ?? null;
+    const run = this.run;
+    if (!run) {
+      const tex = this.current?.render(gl, fit, f) ?? null;
+      present();
+      if (tex) copy.draw(gl, { u_input: tex }, {}, null);
+      return;
+    }
 
-    // Present into the viewport rect (GL's origin is bottom-left).
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    const y = canvasHeight - (this.rect.y + this.rect.height);
-    gl.viewport(this.rect.x, y, f.width, f.height);
+    const t = now - run.start;
+    const showA = !!run.from && !!run.exit && t < run.exitLen;
+    const showB = t >= run.entStart;
+    // In a preview the same wallpaper is both: only one side runs at a time.
+    let a: WebGLTexture | null = null;
+    let b: WebGLTexture | null = null;
+    if (showA && run.from && run.exit) {
+      run.from.stack.overrides = run.exit.overrides(run.from.layers, t, true);
+      const tex = run.from.render(gl, fit, f);
+      if (tex) a = run.exit.apply(gl, tex, t, f, dpr, true);
+    }
+    if (showB && !(run.preview && showA)) {
+      const tb = t - run.entStart;
+      run.to.stack.overrides = run.entrance ? run.entrance.overrides(run.to.layers, tb) : null;
+      const tex = run.to.render(gl, fit, f);
+      if (tex) b = run.entrance ? run.entrance.apply(gl, tex, tb, f, dpr) : tex;
+    }
+    present();
+    over.draw(gl, { u_a: a, u_b: b }, { u_hasA: a !== null, u_hasB: b !== null }, null);
 
-    if (this.incoming && this.transition && this.transitionDef) {
-      const progress = this.transitionDef.duration > 0
-        ? Math.min(1, (now - this.transitionStart) / this.transitionDef.duration)
-        : 1;
-      if (to) this.transition.render(gl, { from, to, progress, output: null, frame: f });
-      else if (from) copy.draw(gl, { u_input: from }, {}, null);
-      if (progress >= 1 && to) {
-        this.finishTransition();
-        this.renderer.requestFrame(); // one more frame to settle
-      }
-    } else if (from) {
-      copy.draw(gl, { u_input: from }, {}, null);
+    // Done once both sides are through (and the new one has drawn at least once).
+    const end = Math.max(run.exitLen, run.entStart + run.entLen);
+    if (t >= end && (b !== null || !run.to.ready)) {
+      this.finish();
+      this.renderer.requestFrame(); // one more frame, settled
     }
   }
 
   dispose() {
     const gl = this.renderer.gl;
+    this.finish();
     this.current?.dispose(gl);
-    this.incoming?.dispose(gl);
-    this.transition?.dispose(gl);
   }
 }
 
@@ -238,6 +330,7 @@ export class Renderer {
   readonly viewports: Viewport[] = [];
   private fit: FitPass;
   private copy: FullscreenPass;
+  private over: FullscreenPass;
   private rafId = 0;
   private paused = false;
   private dpr = window.devicePixelRatio || 1;
@@ -246,6 +339,7 @@ export class Renderer {
     this.gl = gl;
     this.fit = new FitPass(gl);
     this.copy = new FullscreenPass(gl, COPY);
+    this.over = new FullscreenPass(gl, OVER);
     // GPU reset (driver update, sleep): simplest robust recovery is a reload.
     canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
     canvas.addEventListener("webglcontextrestored", () => location.reload());
@@ -293,7 +387,7 @@ export class Renderer {
     gl.viewport(0, 0, w, h);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    for (const v of this.viewports) v.render(gl, this.fit, this.copy, h, now);
+    for (const v of this.viewports) v.render(gl, this.fit, this.copy, this.over, h, now);
     if (this.viewports.some((v) => v.busy)) this.requestFrame();
   }
 }

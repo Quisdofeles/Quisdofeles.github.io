@@ -13,11 +13,10 @@ import { api, events, type FitMode, type MediaItem, type Metrics, type NowPlayin
 import { clonePreset, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
 import { ModuleLayer } from "./modules/host";
 import { FIT, defaultLayout, gridFor, type Rect } from "./modules/layout";
-import { Renderer, type Viewport } from "./render/compositor";
+import { NO_PLAN, Renderer, type TransitionPlan, type Viewport } from "./render/compositor";
 import type { Layer, Preset } from "./render/effects/types";
 import { createContext } from "./render/gl";
 import { createSource } from "./render/sources";
-import { TRANSITIONS, findTransition } from "./render/transitions/registry";
 import { EffectsLibrary, ModulesLibrary } from "./ui/libraries";
 import { Mixer } from "./ui/mixer";
 import { Pill, type PillKind } from "./ui/pill";
@@ -173,7 +172,9 @@ class Wall {
     const w = await api.getWeather();
     if (w) this.onWeather(w);
 
-    await this.showCurrent(TRANSITIONS.find((t) => t.id === "crossfade")!);
+    // Dev builds: a handle for driving the wallpaper over DevTools (tests).
+    if (import.meta.env.DEV) (window as unknown as { __wall: Wall }).__wall = this;
+    await this.showCurrent();
     this.renderer.requestFrame();
     this.syncSpan(); // e.g. the saved media is set to Stretch but windows are per monitor
   }
@@ -198,7 +199,7 @@ class Wall {
   }
 
   /** (Re)load the saved media into the viewport, with the shared effect preset. */
-  private async showCurrent(def = findTransition(this.view().transition)) {
+  private async showCurrent(plan: TransitionPlan = NO_PLAN) {
     const v = this.view();
     this.shown.media = v.media ?? null;
     if (v.media && !this.media.some((m) => m.id === v.media)) this.media = await api.listMedia(); // maybe just added
@@ -208,7 +209,7 @@ class Wall {
     this.shown.layers = JSON.stringify(layers);
     this.viewport.layers = layers;
     this.setGlassBlur(layers);
-    const ok = await this.viewport.show(createSource(found), layers, found ? this.fitFor(found.id) : "fill", def);
+    const ok = await this.viewport.show(createSource(found), layers, found ? this.fitFor(found.id) : "fill", plan);
     if (!ok && found) console.warn("[substrate] could not show", found.id);
     for (const a of this.areas) a.hint.style.display = found ? "none" : "grid";
   }

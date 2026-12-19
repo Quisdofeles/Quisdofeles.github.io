@@ -1,67 +1,61 @@
-// The transitions library: how new media (or a new effect) arrives.
-// A transition receives the outgoing and incoming *finished* frames (after effects), so any
-// transition works with any effect. See ../types.ts → TransitionDef.
-//
-// Coming next (each is one file implementing TransitionDef):
-// - ASCII resolution ramp: render `to` through an ASCII pass whose cell size steps from huge
-//   down to final as progress → 1 (uses ../effects/lib/glyphAtlas.ts), then plain media.
-// - Glitch slice wipe: offset horizontal bands of `from`/`to` by noise(band, time), revealing `to`.
-// - Dissolve into characters: per cell, `from` turns into a glyph, drifts and fades as `to` appears.
-// - Scatter and rebuild: instanced particles (gl.drawArraysInstanced) sample `to`, fly in from
-//   random positions and settle into their pixel by progress.
-import type { TransitionDef } from "../types";
-import { FullscreenPass } from "../gl";
+// The transitions library: every transition in ./fx/ (one file each, default export =
+// TransitionFx), collected at build time. Adding a transition is just adding a file there.
+import { defaultParams as effectDefaults } from "../effects/registry";
+import type { Params } from "../effects/types";
+import type { TransitionFx, TransitionLayer, TransitionPreset } from "./types";
 
-const CROSSFADE = /* glsl */ `#version 300 es
-precision highp float;
-in vec2 v_uv;
-out vec4 outColor;
-uniform sampler2D u_from;
-uniform sampler2D u_to;
-uniform float u_progress;
-uniform bool u_hasFrom;
-void main() {
-  vec4 a = u_hasFrom ? texture(u_from, v_uv) : vec4(0.0, 0.0, 0.0, 1.0);
-  vec4 b = texture(u_to, v_uv);
-  float t = smoothstep(0.0, 1.0, u_progress);
-  outColor = mix(a, b, t);
-}`;
+const modules = import.meta.glob<{ default: TransitionFx }>("./fx/*.ts", { eager: true });
 
-export const TRANSITIONS: TransitionDef[] = [
-  {
-    id: "cut",
-    name: "Cut",
-    duration: 0,
-    create: (gl) => {
-      const pass = new FullscreenPass(gl, CROSSFADE);
-      return {
-        render: (g, ctx) => pass.draw(g, { u_from: ctx.from, u_to: ctx.to }, { u_progress: 1, u_hasFrom: false }, ctx.output),
-        dispose: (g) => pass.dispose(g),
-      };
-    },
-  },
-  {
-    id: "crossfade",
-    name: "Crossfade",
-    duration: 900,
-    create: (gl) => {
-      const pass = new FullscreenPass(gl, CROSSFADE);
-      return {
-        render: (g, ctx) =>
-          pass.draw(
-            g,
-            { u_from: ctx.from ?? ctx.to, u_to: ctx.to },
-            { u_progress: ctx.progress, u_hasFrom: ctx.from !== null },
-            ctx.output,
-          ),
-        dispose: (g) => pass.dispose(g),
-      };
-    },
-  },
-];
+export const TRANSITIONS: TransitionFx[] = Object.values(modules)
+  .map((m) => m.default)
+  .sort((a, b) => a.order - b.order);
 
-export const DEFAULT_TRANSITION = "crossfade";
+export function findFx(id: string): TransitionFx | undefined {
+  return TRANSITIONS.find((t) => t.id === id);
+}
 
-export function findTransition(id: string | undefined): TransitionDef {
-  return TRANSITIONS.find((t) => t.id === id) ?? TRANSITIONS.find((t) => t.id === DEFAULT_TRANSITION)!;
+/** Settings with defaults filled in for anything missing (older presets, new settings). */
+export function fxParams(fx: TransitionFx, p: Params): Params {
+  return { ...effectDefaults({ params: fx.params } as never), ...p };
+}
+
+let seq = 0;
+export const newTransitionLayerId = () => `t${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+export function newTransitionLayer(fx: string): TransitionLayer {
+  const def = findFx(fx)!;
+  return {
+    id: newTransitionLayerId(),
+    fx,
+    enabled: true,
+    start: "with_previous",
+    duration: def.duration,
+    easing: "ease_in_out",
+    params: fxParams(def, {}),
+  };
+}
+
+/** When nothing is set: a quick crossfade (user's spec). */
+export const QUICK_FADE: TransitionPreset = {
+  id: "__quick_fade",
+  name: "quick_crossfade",
+  layers: [{ id: "q", fx: "crossfade", enabled: true, start: "with_previous", duration: 400, easing: "ease_in_out", params: {} }],
+  created: 0,
+};
+
+/** Each enabled layer's place in time (ms), and the preset's total length. */
+export function timeline(preset: TransitionPreset): { spans: { layer: TransitionLayer; start: number; end: number }[]; total: number } {
+  const spans: { layer: TransitionLayer; start: number; end: number }[] = [];
+  let prevStart = 0;
+  let prevEnd = 0;
+  for (const layer of preset.layers) {
+    const fx = findFx(layer.fx);
+    if (!layer.enabled || !fx) continue;
+    const start = spans.length === 0 ? 0 : layer.start === "after_previous" ? prevEnd : prevStart;
+    const end = start + (fx.instant ? 0 : Math.max(0, layer.duration));
+    spans.push({ layer, start, end });
+    prevStart = start;
+    prevEnd = end;
+  }
+  return { spans, total: spans.reduce((m, s) => Math.max(m, s.end), 0) };
 }
