@@ -7,6 +7,9 @@
 // Modules library: every module; click to add it to this monitor, click again to remove.
 // The dot grid is up while it is open; drag modules on the wallpaper; "> done" closes.
 import type { Preset } from "../render/effects/types";
+import { findFx, timeline } from "../render/transitions/registry";
+import type { TransitionPreset } from "../render/transitions/types";
+import { seconds } from "./transition_editor";
 import { MODULES } from "../modules/registry";
 import { cmd, setTerm, term } from "./term";
 import { Slider } from "./controls";
@@ -208,6 +211,141 @@ export class EffectsLibrary {
     if (this.closed) return;
     this.closed = true;
     cancelAnimationFrame(this.queue);
+    clearTimeout(this.confirmTimer);
+    this.catcher.remove();
+    this.panel.remove();
+    this.host.onClose();
+  }
+}
+
+export interface TransitionsLibraryHost {
+  presets(): TransitionPreset[];
+  create(): void;
+  edit(id: string): void;
+  duplicate(id: string): string | null;
+  remove(id: string): void;
+  /** Play it on the wallpaper: exit, then entrance. */
+  preview(id: string): void;
+  onClose(): void;
+}
+
+/**
+ * Transitions library: saved transition presets, each card a small ASCII timeline of its
+ * layers. Click a card to pick it; the commands act on the picked one. Wallpapers choose
+ * their entrance and exit in their own settings (the carousel's ./settings), not here.
+ */
+export class TransitionsLibrary {
+  private panel = document.createElement("section");
+  private catcher = document.createElement("div");
+  private shelf = document.createElement("div");
+  private count = term("");
+  private picked: string | null = null;
+  private buttons: HTMLButtonElement[] = [];
+  private delBtn: HTMLButtonElement;
+  private confirmTimer = 0;
+  private closed = false;
+
+  constructor(root: HTMLElement, private host: TransitionsLibraryHost, picked: string | null = null) {
+    this.picked = picked;
+    this.catcher.className = "catcher";
+    this.catcher.addEventListener("click", () => this.close());
+    this.catcher.addEventListener("mousedown", (e) => (e.button === 3 || e.button === 4) && this.close());
+    this.panel.className = "library glass";
+    this.panel.addEventListener("click", (e) => e.stopPropagation());
+    this.panel.addEventListener("mousedown", (e) => e.stopPropagation());
+
+    const head = document.createElement("div");
+    head.className = "head";
+    const title = document.createElement("div");
+    title.style.cssText = "display:flex;gap:10px";
+    title.append(term("// transitions.library"), this.count);
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const on = (f: (id: string) => void) => () => this.picked && f(this.picked);
+    this.delBtn = cmd("./delete", () => this.onDelete());
+    this.buttons = [
+      cmd("./preview", on((id) => this.host.preview(id))),
+      cmd("./edit", on((id) => this.host.edit(id))),
+      cmd("./duplicate", on((id) => {
+        this.picked = this.host.duplicate(id) ?? this.picked;
+        this.render();
+      })),
+      this.delBtn,
+    ];
+    actions.append(cmd("+ new", () => this.host.create()), ...this.buttons);
+    head.append(title, actions);
+
+    this.shelf.className = "shelf";
+    const foot = document.createElement("div");
+    foot.className = "lib-row";
+    foot.append(term("// a preset plays as an entrance; as an exit it runs backwards", "lib-label"), scrollable(this.shelf));
+    this.panel.append(head, this.shelf, foot);
+    root.append(this.catcher, this.panel);
+    this.render();
+  }
+
+  render() {
+    if (this.closed) return;
+    const presets = this.host.presets();
+    if (!presets.some((p) => p.id === this.picked)) this.picked = presets[0]?.id ?? null;
+    setTerm(this.count, `[${presets.length}]`);
+    for (const b of this.buttons) b.disabled = !this.picked;
+    this.shelf.innerHTML = "";
+    for (const p of presets) this.shelf.append(this.card(p, p.id === this.picked));
+    this.shelf.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  private card(p: TransitionPreset, on: boolean) {
+    const b = document.createElement("button");
+    b.className = "preset-card";
+    b.classList.toggle("on", on);
+    const thumb = document.createElement("div");
+    thumb.className = "thumb t-thumb";
+    const { spans, total } = timeline(p);
+    const CELLS = 8;
+    for (const s of spans.slice(0, 4)) {
+      const a = total ? Math.round((s.start / total) * CELLS) : 0;
+      const z = total ? Math.max(a + 1, Math.round((s.end / total) * CELLS)) : 1;
+      const bar = ".".repeat(a) + "#".repeat(Math.min(CELLS, z) - a) + ".".repeat(Math.max(0, CELLS - z));
+      const line = document.createElement("div");
+      line.className = "t-line";
+      line.append(term((findFx(s.layer.fx)?.name ?? s.layer.fx).slice(0, 14), "t-name"), term(`[${bar}]`));
+      thumb.append(line);
+    }
+    if (spans.length > 4) thumb.append(term(`+${spans.length - 4} more`, "", "div"));
+    if (!spans.length) thumb.append(term("// empty", "", "div"));
+    const n = p.layers.length;
+    b.append(thumb, term(`${on ? "> " : ""}${p.name}`, "name", "div"), term(`${n} layer${n === 1 ? "" : "s"} | ${seconds(total)}`, "meta", "div"));
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.picked = p.id;
+      this.render();
+    });
+    return b;
+  }
+
+  private onDelete() {
+    const id = this.picked;
+    if (!id) return;
+    if (this.delBtn.dataset.armed) {
+      clearTimeout(this.confirmTimer);
+      delete this.delBtn.dataset.armed;
+      setTerm(this.delBtn, "./delete");
+      this.host.remove(id);
+      this.render();
+      return;
+    }
+    this.delBtn.dataset.armed = "1";
+    setTerm(this.delBtn, "> confirm_delete");
+    this.confirmTimer = window.setTimeout(() => {
+      delete this.delBtn.dataset.armed;
+      setTerm(this.delBtn, "./delete");
+    }, 3000);
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
     clearTimeout(this.confirmTimer);
     this.catcher.remove();
     this.panel.remove();

@@ -1,13 +1,13 @@
 // The control card: bottom centre of a monitor. A side mouse button (back / forward) on the
 // wallpaper opens the media carousel with this card under it (press again to close both). Two labelled rows:
-//   // configure  ./effects ./modules        (the open panel reads "> name")
+//   // configure  ./effects ./transitions ./modules   (the open panel reads "> name")
 //   // display    [fill] fit stretch         (for the current media; hidden without media)
 // Labels sit a step dimmer than the commands.
 import type { FitMode } from "../bridge";
 import { setTerm, term } from "./term";
 
-export type PillKind = "effects" | "modules";
-const KINDS: PillKind[] = ["effects", "modules"];
+export type PillKind = "effects" | "transitions" | "modules";
+const KINDS: PillKind[] = ["effects", "transitions", "modules"];
 const FITS: FitMode[] = ["fill", "fit", "stretch"];
 
 export interface PillHooks {

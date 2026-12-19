@@ -17,7 +17,7 @@
 // A transition may also animate the wallpaper's OWN effect settings (the ASCII ramp animates
 // the wallpaper's ASCII cell size): see ./animate.ts. The saved effect preset is never touched;
 // the animated values only live for the frame.
-import type { ParamDef, Layer, Params } from "../effects/types";
+import type { ParamDef, Layer, ParamValue, Params } from "../effects/types";
 import type { FrameInfo, RenderTarget } from "../types";
 
 export const EASINGS = ["linear", "ease_in", "ease_out", "ease_in_out", "expo_in_out"] as const;
@@ -37,6 +37,19 @@ export interface TransitionLayer {
   duration: number;
   easing: Easing;
   params: Params;
+  /** Settings of the wallpaper's own effect this layer moves while it runs (see EffectAnimation). */
+  animate?: EffectAnimation[];
+}
+
+/**
+ * One setting of the wallpaper's own effect, moved over a transition layer's time: from
+ * `from` to the wallpaper's own value on the way in (backwards on the way out). Applies to
+ * the top layer running `effect`; does nothing on a wallpaper without that effect.
+ */
+export interface EffectAnimation {
+  effect: string;
+  key: string;
+  from: ParamValue;
 }
 
 export interface TransitionPreset {

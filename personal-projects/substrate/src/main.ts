@@ -17,7 +17,10 @@ import { NO_PLAN, Renderer, type TransitionPlan, type Viewport } from "./render/
 import type { Layer, Preset } from "./render/effects/types";
 import { createContext } from "./render/gl";
 import { createSource } from "./render/sources";
-import { EffectsLibrary, ModulesLibrary } from "./ui/libraries";
+import { EffectsLibrary, ModulesLibrary, TransitionsLibrary } from "./ui/libraries";
+import { TransitionEditor } from "./ui/transition_editor";
+import { cloneTransition, newTransitionId, nextTransitionName, sortTransitions, starterTransitions } from "./transitions/presets";
+import type { TransitionPreset } from "./render/transitions/types";
 import { Mixer } from "./ui/mixer";
 import { Pill, type PillKind } from "./ui/pill";
 import { Pointer } from "./ui/pointer";
@@ -72,6 +75,7 @@ class Wall {
   private nowPlaying: NowPlaying | null = null;
   private panel: OpenPanel | null = null;
   private mixer: Mixer | null = null;
+  private tEditor: TransitionEditor | null = null;
   /** What this window is showing, to notice changes made on another monitor. */
   private shown = { media: null as string | null, effect: "", layers: "" };
 
@@ -128,10 +132,24 @@ class Wall {
     await api.saveUi("flags", "presetsSeeded", true);
   }
 
+  /** One starter per transition, copied in once (like the effect presets). */
+  private async seedTransitions() {
+    if (this.config.flags.transitionsSeeded) return;
+    for (const p of starterTransitions()) {
+      if (!this.config.transitions[p.id]) {
+        this.config.transitions[p.id] = p;
+        await api.saveUi("transitions", p.id, p);
+      }
+    }
+    this.config.flags.transitionsSeeded = true;
+    await api.saveUi("flags", "transitionsSeeded", true);
+  }
+
   async start() {
     const dpr = window.devicePixelRatio || 1;
     [this.config, this.media] = await Promise.all([api.getConfig(), api.listMedia()]);
     await this.seedPresets();
+    await this.seedTransitions();
 
     // The media fills the whole window (full bleed, under the taskbar too, like any wallpaper);
     // each monitor's modules and pill float over it inside that monitor's work area.
@@ -195,7 +213,8 @@ class Wall {
     this.applyLook();
     for (const a of this.areas) a.modules.dates(this.config.dates ?? {});
     for (const a of this.areas) a.pill.render();
-    if (this.panel?.kind === "effects") (this.panel as OpenPanel & { lib?: EffectsLibrary }).lib?.render();
+    if (this.panel?.kind === "effects" || this.panel?.kind === "transitions")
+      (this.panel as OpenPanel & { lib?: { render(): void } }).lib?.render();
   }
 
   /** (Re)load the saved media into the viewport, with the shared effect preset. */
@@ -317,7 +336,7 @@ class Wall {
     const now = performance.now();
     if (now - this.lastSummon < 250) return;
     this.lastSummon = now;
-    if (this.mixer) return;
+    if (this.mixer || this.tEditor) return;
     const r = (a: Area) => a.rect;
     const area = this.areas.find((a) => x >= r(a).x && x < r(a).x + r(a).width && y >= r(a).y && y < r(a).y + r(a).height) ?? this.areas[0];
     if (!area) return;
@@ -346,7 +365,7 @@ class Wall {
       a.chip?.remove();
       a.chip = null;
       // The mixer brings the window forward itself; the chip is for Ctrl+Alt+Space.
-      if (front && !this.mixer) {
+      if (front && !this.mixer && !this.tEditor) {
         const chip = document.createElement("div");
         chip.className = "front-chip glass";
         chip.append(term("// in_front"), cmd("./send_back", () => void api.toggleFront()));
@@ -363,6 +382,7 @@ class Wall {
     if (same) return;
     area.pill.show(); // the carousel closing just hid it
     if (kind === "effects") this.openEffects(area);
+    else if (kind === "transitions") this.openTransitions(area);
     else this.openModules(area);
   }
 
@@ -495,6 +515,75 @@ class Wall {
     });
     this.viewport.setLayers(draft.layers);
     this.setGlassBlur(draft.layers);
+  }
+
+  private openTransitions(area: Area, picked: string | null = null) {
+    area.pill.setSuppressed(true); // the library takes the bottom of the screen
+    const all = () => this.config.transitions;
+    const lib: TransitionsLibrary = new TransitionsLibrary(
+      area.el,
+      {
+        presets: () => sortTransitions(all()),
+        create: () =>
+          this.openTransitionEditor(area, { id: newTransitionId(), name: nextTransitionName(all()), layers: [], created: Date.now() }, true),
+        edit: (id) => {
+          const p = all()[id];
+          if (p) this.openTransitionEditor(area, structuredClone(p), false);
+        },
+        duplicate: (id) => {
+          const p = all()[id];
+          if (!p) return null;
+          const copy = cloneTransition(p, { id: newTransitionId(), name: `${p.name}_copy`.slice(0, 32), created: Date.now() });
+          this.saveTransition(copy);
+          return copy.id;
+        },
+        remove: (id) => {
+          delete all()[id];
+          void api.saveUi("transitions", id, null);
+        },
+        preview: (id) => {
+          const p = all()[id];
+          if (p) this.viewport.preview(p);
+        },
+        onClose: () => {
+          area.pill.setSuppressed(false);
+          area.pill.hide();
+          if (this.panel === panel) this.setPanel(null);
+        },
+      },
+      picked,
+    );
+    const panel: OpenPanel & { lib: TransitionsLibrary } = { kind: "transitions", area, close: () => lib.close(), lib };
+    this.setPanel(panel);
+  }
+
+  private saveTransition(p: TransitionPreset) {
+    this.config.transitions[p.id] = p;
+    void api.saveUi("transitions", p.id, p);
+  }
+
+  /** The transition editor: like the mixer, the window comes in front while it's open (typing). */
+  private openTransitionEditor(area: Area, draft: TransitionPreset, isNew: boolean) {
+    this.panel?.close();
+    area.pill.setSuppressed(true);
+    area.el.classList.add("mixing");
+    for (const a of this.areas) a.chip?.remove();
+    void api.setFront(true);
+    const end = (picked: string | null) => {
+      this.tEditor = null;
+      void api.setFront(false);
+      area.pill.setSuppressed(false);
+      area.el.classList.remove("mixing");
+      this.openTransitions(area, picked); // back to the library
+    };
+    this.tEditor = new TransitionEditor(area.el, draft, isNew, {
+      preview: (p) => this.viewport.preview(p),
+      onSave: (p) => {
+        this.saveTransition(structuredClone(p));
+        end(p.id);
+      },
+      onCancel: () => end(isNew ? null : draft.id),
+    });
   }
 
   private openModules(area: Area) {

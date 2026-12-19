@@ -3,6 +3,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Preset } from "./render/effects/types";
+import type { TransitionPreset } from "./render/transitions/types";
 import type { MediaKind } from "./render/types";
 
 export interface MonitorArea {
@@ -119,6 +120,8 @@ export interface UiConfig {
   fit: Record<string, FitMode>;
   /** Effect presets by id. */
   presets: Record<string, Preset>;
+  /** Transition presets by id. */
+  transitions: Record<string, TransitionPreset>;
   /** Module layout per monitor key (never "span:..."). */
   modules: Record<string, PlacedModule[]>;
   flags: Record<string, boolean>;
@@ -145,6 +148,7 @@ export const api = {
       monitors: c?.monitors ?? {},
       fit: c?.fit ?? {},
       presets: c?.presets ?? {},
+      transitions: c?.transitions ?? {},
       modules: c?.modules ?? {},
       flags: c?.flags ?? {},
       ring: c?.ring === true,
@@ -153,7 +157,7 @@ export const api = {
     };
   },
   /** Save one entry of a section (null deletes it). Every window hears substrate:config. */
-  saveUi: (section: "presets" | "modules" | "flags" | "look" | "dates", key: string, value: unknown) =>
+  saveUi: (section: "presets" | "transitions" | "modules" | "flags" | "look" | "dates", key: string, value: unknown) =>
     invoke("save_ui_config", { section, key, value: value ?? null }),
   saveView: (key: string, value: ViewConfig) => invoke("save_ui_config", { section: "monitors", key, value }),
   saveFit: (media: string, fit: FitMode) => invoke("save_ui_config", { section: "fit", key: media, value: fit }),

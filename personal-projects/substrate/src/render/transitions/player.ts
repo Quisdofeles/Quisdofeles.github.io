@@ -13,7 +13,8 @@
 import { FullscreenPass, deleteTarget, ensureTarget } from "../gl";
 import type { Layer, Params } from "../effects/types";
 import type { FrameInfo, RenderTarget } from "../types";
-import { ease } from "./animate";
+import { findEffect, withDefaults } from "../effects/registry";
+import { ease, lerpValue, topLayer } from "./animate";
 import { findFx, fxParams, timeline } from "./registry";
 import type { TransitionInstance, TransitionLayer, TransitionPreset } from "./types";
 
@@ -77,6 +78,19 @@ export class PresetPlayer {
     this.carried.clear();
     let out: Map<string, Params> | null = null;
     for (const s of this.spans) {
+      // Effect settings the layer moves: held at `from` until it starts, done when it ends.
+      if (s.layer.animate?.length && t < s.end) {
+        const p = t < s.start ? 0 : ease(s.layer.easing, (t - s.start) / Math.max(1, s.end - s.start));
+        for (const a of s.layer.animate) {
+          const target = topLayer(own, a.effect);
+          const def = target && findEffect(a.effect);
+          if (!target || !def) continue;
+          const to = withDefaults(def, target.params)[a.key];
+          if (to === undefined) continue;
+          out ??= new Map();
+          out.set(target.id, { ...(out.get(target.id) ?? {}), [a.key]: lerpValue(a.from, to, p) });
+        }
+      }
       const inst = this.live.get(s.layer.id);
       const fx = findFx(s.layer.fx);
       if (!inst?.animate || !fx) continue;
