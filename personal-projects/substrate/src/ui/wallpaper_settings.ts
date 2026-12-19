@@ -58,6 +58,10 @@ export class WallpaperSettingsPanel {
   private body = document.createElement("div");
   private item: MediaItem | null = null;
   private tab: Tab = "wallpaper";
+  /** The media just added (shown with a note until another card is centred). */
+  private fresh: string | null = null;
+  private freshCount = 0;
+  private note = document.createElement("div");
 
   constructor(private host: SettingsHost, onClose: () => void) {
     this.el.className = "ws-panel glass";
@@ -67,7 +71,8 @@ export class WallpaperSettingsPanel {
     this.tabs.className = "ws-tabs";
     head.append(this.tabs, cmd("./close", () => onClose()));
     this.body.className = "ws-body";
-    this.el.append(head, this.body);
+    this.note.className = "ws-note";
+    this.el.append(head, this.note, this.body);
   }
 
   /** Show the settings of this item (null: nothing to set, e.g. the add card). */
@@ -78,10 +83,24 @@ export class WallpaperSettingsPanel {
     this.render();
   }
 
+  /** The centred item was just added: say so, and how to use it. */
+  markNew(count: number) {
+    this.fresh = this.item?.id ?? null;
+    this.freshCount = count;
+    this.render();
+  }
+
   private render() {
     this.tabs.innerHTML = "";
     this.body.innerHTML = "";
     const item = this.item;
+    const isNew = !!item && item.id === this.fresh;
+    this.note.replaceChildren();
+    if (isNew) {
+      const more = this.freshCount > 1 ? ` (+${this.freshCount - 1} more: spin to them)` : "";
+      this.note.append(term(`> new_media: set it up here, then click the card to use it${more}`, "", "div"));
+    }
+    this.note.hidden = !isNew;
     if (!item) return;
     const tabs: Tab[] = item.kind === "folder" ? ["presentation"] : item.folder ? ["wallpaper", "presentation"] : ["wallpaper"];
     for (const t of tabs) {

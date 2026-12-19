@@ -506,7 +506,7 @@ class Wall {
         },
       },
     });
-    const panel: OpenPanel = { kind: "media", area, close: () => sw.close() };
+    const panel: OpenPanel & { sw: Switcher } = { kind: "media", area, close: () => sw.close(), sw };
     this.setPanel(panel);
     void sw.open();
   }

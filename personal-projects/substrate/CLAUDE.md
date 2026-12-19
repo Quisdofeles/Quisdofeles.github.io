@@ -1,16 +1,16 @@
-# Substrate:. — notes for Claude
+﻿# Substrate:. â€” notes for Claude
 
 A live wallpaper for Windows (Tauri 2 + WebGL2). It sits behind the desktop icons on every
 monitor and is controlled by clicking directly on the wallpaper. Read README.md for the file
 map and how to run/release. This file holds the rules that aren't obvious from the code.
 
-## Design system (locked — match it exactly, don't improvise)
+## Design system (locked â€” match it exactly, don't improvise)
 
 - **Grayscale UI only.** White, grays, black. No colour anywhere in the UI; the wallpaper is
-  the only colour on screen. (Effect settings may produce colour — that's wallpaper, not UI.)
+  the only colour on screen. (Effect settings may produce colour â€” that's wallpaper, not UI.)
 - **Two fonts.**
   - Thuast (`src/assets/fonts/Thuast.otf`, demo licence from Glyphstyle): ONLY big numbers
-    and the wordmark — date number, month, time, temperature, stat values, `SUBSTRATE:.`.
+    and the wordmark â€” date number, month, time, temperature, stat values, `SUBSTRATE:.`.
   - Share Tech Mono (`@fontsource/share-tech-mono`): everything else.
 - **Size contrast is the look**: huge display numbers next to tiny (13px) mono labels
   (modules: 12px, see Modules).
@@ -19,7 +19,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   symbols dimmer (`--ink-sym`, 38% white) than words (`--ink-word`, 66% white). Always build
   labels with `term()` / `setTerm()` from `src/ui/term.ts`, never plain text.
   Examples: `// thursday`, `> local_time`, `[pm]`, `@shiremanstown_`, `~ partly_cloudy`,
-  `hi:38° | lo:27°`, `// system.monitor [live]`.
+  `hi:38Â° | lo:27Â°`, `// system.monitor [live]`.
 - **Commands.** Buttons read like commands: `./effects`; the active/open one reads `> effects`.
   Option chips show the chosen one in brackets: `[classic]`. Toggles: `[x] invert` / `[ ] invert`.
   Every command button underlines on hover, app-wide (`.cmd.hov` in styles.css; user asked).
@@ -27,12 +27,12 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   is narrow): every `.module .display` has 0.22em right padding (not when nothing follows it),
   and a card must fit its WIDEST value, not today's: date_time fits 12:33 and MAR 23, weather
   shrinks 3-character temps (100, -12). The clock's [pm] overlapped twice before this.
-- **Library rows scroll**: `libraries.ts → scrollable` gives wheel + `<-` `->` clicks, a
+- **Library rows scroll**: `libraries.ts â†’ scrollable` gives wheel + `<-` `->` clicks, a
   `// scroll <- [..####....] ->` cue (hidden when everything fits) and faded edges.
 - **Smoky glass** (`.glass` in styles.css) on every card and panel:
   - background `rgba(12,12,14,.46)`, `backdrop-filter: blur(var(--glass-blur)) saturate(140%)`
-  - `--glass-blur` = 0.45 × the ASCII cell width in CSS px when an ASCII layer is on
-    (so glyphs behind glass stay distinct but unreadable), else 1.5px. Set in `main.ts → setGlassBlur`.
+  - `--glass-blur` = 0.45 Ã— the ASCII cell width in CSS px when an ASCII layer is on
+    (so glyphs behind glass stay distinct but unreadable), else 1.5px. Set in `main.ts â†’ setGlassBlur`.
   - 1px rim from a masked gradient (not a border): bright top-left and bottom-right, faint between.
   - inset top highlight `0 1px 0 rgba(255,255,255,.22)`, shadow `0 20px 44px rgba(0,0,0,.40)`.
   - radius 22px on cards, 19px on the control pill.
@@ -43,20 +43,20 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 ## Interaction rules
 
 - **Input behind the icons (v0.10, fixes hover flicker + icons vanishing).** Never post mouse
-  messages to the WebView: Chromium cross-checks them with the real cursor (posted moves →
-  instant WM_MOUSELEAVE, hover flickered; posted clicks → it focused itself, activating the
+  messages to the WebView: Chromium cross-checks them with the real cursor (posted moves â†’
+  instant WM_MOUSELEAVE, hover flickered; posted clicks â†’ it focused itself, activating the
   wallpaper and raising it above the icons). Rust (`input.rs`) tracks the mouse with Raw Input,
-  decides what's under it (`desktop.rs → under`: app window / desktop icon / bare desktop;
+  decides what's under it (`desktop.rs â†’ under`: app window / desktop icon / bare desktop;
   icon rects read from Explorer's list view, cached) and sends `substrate:pointer` events
   only over bare desktop. `ui/pointer.ts` turns them into DOM events and draws hover as the
   `.hov` class. **CSS never uses `:hover`; never use `<input type=range>`** (use
-  `controls.ts → Slider`): neither works from synthetic events. Real mouse events are ignored
+  `controls.ts â†’ Slider`): neither works from synthetic events. Real mouse events are ignored
   unless the window is in front (Ctrl+Alt+Space, mixer). The wallpaper must never change its
   place in the window stack; `wallpaper.rs` logs if the 1s safety net ever has to fix it.
 
 - **Click-only everywhere, except the effect mixer.** The mixer is the only place typing is
   allowed: opening it brings that monitor's wallpaper window in front of all apps
-  (`api.setFront(true)` → `Command::SetFront`), closing sends it back behind the icons.
+  (`api.setFront(true)` â†’ `Command::SetFront`), closing sends it back behind the icons.
 - A side mouse button (back or forward) opens the media carousel AND the control card under
   it (no hover reveal, no ./media button: the user removed both). Press again to close
   everything; closing the carousel hides the card too. NOT middle-click: the user's middle
@@ -67,26 +67,26 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   the carousel's settings panel or module edit mode is open (panels must never overlap).
 - A side-button press reaches the page as a `substrate:summon` event from Rust (never posted:
   Chromium would navigate back/forward; the page also preventDefaults buttons 3/4), plus the
-  DOM mousedown when the page gets it directly; `main.ts → summon` takes one press once.
+  DOM mousedown when the page gets it directly; `main.ts â†’ summon` takes one press once.
   No pointer move is posted with it. Raw input stays registered while paused, so it works with
   a fullscreen app on the other monitor. Forwarded button state uses GetAsyncKeyState (the
   input thread's own key state is stale).
 - Media switcher (coverflow): behaviour unchanged since v0.3; only restyled. Under the centre
-  card: `./settings ./delete`; `./delete` → `> confirm_delete` / `./keep` (file goes to the
-  Recycle Bin, `media.rs → delete_media`). Thumbnails are 1280px wide (cache key suffix `-hd`).
+  card: `./settings ./delete`; `./delete` â†’ `> confirm_delete` / `./keep` (file goes to the
+  Recycle Bin, `media.rs â†’ delete_media`). Thumbnails are 1280px wide (cache key suffix `-hd`).
 - `./settings` (`ui/wallpaper_settings.ts`): a glass panel under the centre card; the carousel
   lifts to fit it. Tabs `[wallpaper]` (effect, entrance, exit, connect sequence|overlap with a
   <- N% -> stepper, fit) and `presentation` (folder card: only this tab; item in a folder: both).
   All chips, click-only; saves at once.
-- Presentations: a folder in the media folder (one level; ids "folder/file", `media.rs → safe_rel`).
+- Presentations: a folder in the media folder (one level; ids "folder/file", `media.rs â†’ safe_rel`).
   Folder card = its first 3 thumbs stacked; click (centred) starts it, `./open` browses, `<- back`.
   The clock is in Rust (`presentation.rs`): it writes the next item to `ui.monitors.all.media`,
   so monitors stay in sync (user asked); it stops only while EVERY wallpaper is paused
   (`AppState.all_paused`). videoToEnd: the page reports a video's loop (VideoSource onEnd).
 - Module edit mode: the wallpaper dims (`.edit-dim`); the grid snaps but is NOT drawn (user
-  asked). Drag modules (no overlap; no resizing since v0.8), `[x]` removes, the `// corner_radius` slider (0–40px,
+  asked). Drag modules (no overlap; no resizing since v0.8), `[x]` removes, the `// corner_radius` slider (0â€“40px,
   live, saved on release) in the library sets every module card's radius
-  (`ui.look.radius` → `--mod-radius`), `> done` exits. A drag ends only on mouseup (the hooked
+  (`ui.look.radius` â†’ `--mod-radius`), `> done` exits. A drag ends only on mouseup (the hooked
   button never shows in `buttons`/key state, so don't poll it). Drag works behind the icons because Rust installs a low-level mouse hook
   only while editing (`src-tauri/src/input.rs`), handing the left button to the page instead
   of Explorer (no selection rectangle).
@@ -106,10 +106,10 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - A preset is a stack of layers; a layer = effect id + on/off + opacity + blend
   (normal/add/screen/multiply/overlay) + params. Presets are plain JSON in `ui.presets`.
 - **Every setting must stay animatable**: ranges are numbers, colours `#rrggbb`, selects are
-  option strings, toggles booleans. Transitions (parked) will animate these later — don't
+  option strings, toggles booleans. Transitions (parked) will animate these later â€” don't
   add settings that can't be interpolated or stepped.
 - Adding an effect = one new file in `fx/` default-exporting an `EffectDef`
-  (`lib/simple.ts → singlePass` for one-shader effects). The registry and the mixer pick it
+  (`lib/simple.ts â†’ singlePass` for one-shader effects). The registry and the mixer pick it
   up automatically. Size settings are CSS px (multiply by `ctx.dpr`).
 - Starter presets (`src/effects/presets.ts`) are copied in once (`ui.flags.presetsSeeded`),
   then they're ordinary user presets.
@@ -125,11 +125,11 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - A preset (`ui.transitions`, auto-named `transition_NN`) is a list of layers in time order;
   each has start (with_previous | after_previous: user left it to me), duration, easing,
   params, and optional `animate` (moves a wallpaper effect setting from a value to its own).
-  Written as an entrance; an exit plays it backwards. Kinds: reveal (black → shown) and resolve
+  Written as an entrance; an exit plays it backwards. Kinds: reveal (black â†’ shown) and resolve
   (changes the look; a preset with no reveal at 0 gets a short auto fade from black).
 - ascii_ramp: animates the wallpaper's own ASCII cell size if it has one, else runs its own
   ASCII pass and fades to the image (user's choice).
-- Adding a transition = one file in `fx/` (`lib.ts → shaderFx`). Starters (user's list, ONLY
+- Adding a transition = one file in `fx/` (`lib.ts â†’ shaderFx`). Starters (user's list, ONLY
   these): ascii_ramp, glitch_slice, noise_dissolve, scan_wipe, crossfade, hard_cut, seeded once
   (`flags.transitionsSeeded`). `./transitions` + editor mirror ./effects + mixer (editor in front).
 
@@ -137,12 +137,12 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 
 - Add, remove, move, and one corner radius. **No resizing, ONE height, small near-square
   cards** (user asked: v0.8 one height, v0.9 "more square and way smaller", trimming text they
-  don't need). Every module is `MODULE_ROWS` (7) rows tall (~153px); widths 8–12 columns fit
+  don't need). Every module is `MODULE_ROWS` (7) rows tall (~153px); widths 8â€“12 columns fit
   the content. Module text is 12px with details at 0.9em and big numbers at 3.5em (smaller
   than the rest of the app; the user OK'd it for modules). Check fits with worst-case values
-  (12:33, 100°/-12°, freezing_rain, 100% everywhere): nothing may spill past the padding.
+  (12:33, 100Â°/-12Â°, freezing_rain, 100% everywhere): nothing may spill past the padding.
   Slack goes in one place (`margin-top:auto`).
-  Grid (`layout.ts → gridFor`): cells of ~24px stretched per axis to fill the work area, so
+  Grid (`layout.ts â†’ gridFor`): cells of ~24px stretched per axis to fill the work area, so
   every gap is 16px, including module-to-screen-edge (the user wants even corners).
   Module cards are `.mod-card.glass` (not `.card`: that's the switcher's).
 - **Touching modules merge into one card** (`merge.ts`), in every direction: Z, L, stairs,
@@ -150,45 +150,45 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   is traced on the cell grid and drawn as one glass shape (clip-path + SVG rim + blurred
   shadow); members lose their own glass (`.merged`). Each join gets a dotted divider in the
   gutter with small + joints at its ends. Corner-only (diagonal) contact stays separate.
-- Old layouts convert once (`layout.ts → refit`; `fit` on a placed module: none = v0.6,
+- Old layouts convert once (`layout.ts â†’ refit`; `fit` on a placed module: none = v0.6,
   1 = v0.7, 2 = v0.8, 3 = v0.9): new sizes, same nearest corner, stacks kept touching; `w`/`h` on old
   entries are ignored. `main.ts` saves the converted layout on load.
 - Adding a module = one file in `list/` default-exporting a `ModuleDef`.
-- Modules (one file each in `list/`, grid size w×h, all h 7):
-  - wordmark 12×7: `// live_wallpaper [v<version>]`, `SUBSTRATE:.` on ONE line (user asked), centred.
-  - date_time 10×7 (id `datetime`; old date + clock merged into it, `layout.ts → migrate`):
+- Modules (one file each in `list/`, grid size wÃ—h, all h 7):
+  - wordmark 12Ã—7: `// live_wallpaper [v<version>]`, `SUBSTRATE:.` on ONE line (user asked), centred.
+  - date_time 10Ã—7 (id `datetime`; old date + clock merged into it, `layout.ts â†’ migrate`):
     `// weekday  wk_N`, time + [pm] + seconds, `DEC 18` + share of the day, the day as a bar.
-  - weather 10×7: `@city_` in the head; temp left; condition (own line, never clipped),
+  - weather 10Ã—7: `@city_` in the head; temp left; condition (own line, never clipped),
     hi/lo, feels, rain right; next 3 days along the bottom. No graph (user wanted simple).
-  - diagnostics 14×7 (id stays `system` so layouts keep it; wider than the rest since v0.10.1, user asked): one line per reading: cpu, gpu,
+  - diagnostics 14Ã—7 (id stays `system` so layouts keep it; wider than the rest since v0.10.1, user asked): one line per reading: cpu, gpu,
     ram, vram, disk_c, down, up = label, ASCII bar, value, dim extra (temperature, total
     size, or bps). Uptime in the head (`./enable_temp` there instead while cpu temp is off).
     The network module was folded in here in v0.8 (user: "migrate", not a merged double
-    card); down/up bars run against a decaying peak. Net from `metrics.rs → net_totals`.
-  - now_playing 10×7: `> playing [app]`, logo + title/artist, time bar, ./prev ./pause ./next.
+    card); down/up bars run against a decaying peak. Net from `metrics.rs â†’ net_totals`.
+  - now_playing 10Ã—7: `> playing [app]`, logo + title/artist, time bar, ./prev ./pause ./next.
     Windows media controls (`nowplaying.rs`, GSMTC); logo of the site (browser tab, from
     window titles) or app, white, from `simple-icons` (`modules/logos.ts`).
-  - calendar 8×7: `DEC` and a countdown to the next marked date (`• in_6d`, its name is the
+  - calendar 8Ã—7: `DEC` and a countdown to the next marked date (`â€¢ in_6d`, its name is the
     tooltip) in the head; 6-week grid fills the rest, other months' days faint. Major US
     holidays get a dot (computed per year, Easter included); the user's own dates (`ui.dates`,
-    "MM-DD" → name, e.g. their birthday) get a ring (and `○` in the countdown). They live ONLY
+    "MM-DD" â†’ name, e.g. their birthday) get a ring (and `â—‹` in the countdown). They live ONLY
     in the settings file: the repo is public, never put personal dates in code.
-  - app_usage 10×7: Substrate's own cpu, gpu, ram, vram (app + its WebView2 processes,
+  - app_usage 10Ã—7: Substrate's own cpu, gpu, ram, vram (app + its WebView2 processes,
     `app_usage.rs`: process times, private memory, GPU Engine / GPU Process Memory counters;
     sampled only while the module is shown) and this window's fps + ms per frame (0 = idle:
     drawing is on demand); head `live:N/M` = wallpaper windows running.
-  - focus_timer 9×7: click-only timer, lengths 1 5 10 15 [30] minutes (user's choice).
+  - focus_timer 9Ã—7: click-only timer, lengths 1 5 10 15 [30] minutes (user's choice).
   - Starter layout: wordmark top left, date_time + weather stacked top right (merged),
-    diagnostics bottom left (`layout.ts → defaultLayout`).
-- **Every progress bar is ASCII** (user asked): `dom.ts → Bar`, `[█ █ █ ▓ ░ ░ ░]`. Full blocks
+    diagnostics bottom left (`layout.ts â†’ defaultLayout`).
+- **Every progress bar is ASCII** (user asked): `dom.ts â†’ Bar`, `[â–ˆ â–ˆ â–ˆ â–“ â–‘ â–‘ â–‘]`. Full blocks
   for the fill, a shaded cell where it ends, dim light shade for the rest, cells a little apart
   so they read as characters. Blocks are Consolas (Share Tech Mono has none); the bar sizes its
   cell count to its width. Never add a plain CSS fill bar.
 - Module pieces (`modules/dom.ts`): Bar (the ASCII bar), duration, clock.
   Shared CSS: `.hero` (big value left, details right), `.val`, `.side`, `.foot`.
 - Metrics, weather and now-playing are only fetched while a module needs them and the wallpaper runs.
-- Weather (`src-tauri/src/weather.rs`): Windows location → else IP location (BigDataCloud
-  keyless client endpoint, also gives the city name) → Open-Meteo, °F, every 15 min.
+- Weather (`src-tauri/src/weather.rs`): Windows location â†’ else IP location (BigDataCloud
+  keyless client endpoint, also gives the city name) â†’ Open-Meteo, Â°F, every 15 min.
 
 ## Not built yet (parked)
 

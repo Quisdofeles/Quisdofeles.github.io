@@ -406,3 +406,4 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .switcher .card.folder .stack.s2 { transform: translate(60px, -52px) scale(0.92); filter: brightness(0.48); }
 .switcher .card.folder .folder-tag { position: absolute; left: 14px; bottom: 12px; padding: 4px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.55); }
 .ws-tabs { display: flex; gap: 16px; }
+.ws-note { margin: -4px 0 12px; }

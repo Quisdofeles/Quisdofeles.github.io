@@ -362,7 +362,19 @@ export class Switcher {
   private async add() {
     const added = await api.addMedia();
     if (this.closed) return;
+    await this.showAdded(added);
+  }
+
+  /** After adding media: centre the first new file and open its settings, marked new. */
+  async showAdded(added: string[]) {
     await this.load(added[0] ?? this.items[this.index]?.id ?? null);
+    // Just added: straight to its settings, so it can be set up before it's used.
+    if (added.length && this.items[this.index]?.id === added[0]) {
+      if (!this.settings) this.toggleSettings();
+      this.settings?.markNew(added.length);
+      const item = this.items[this.index];
+      if (item) this.renderActions(item);
+    }
   }
 
   close() {
