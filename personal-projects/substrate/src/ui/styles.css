@@ -135,8 +135,7 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .module .row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.8em; white-space: nowrap; }
 .module .dim, .module .dim .sym { color: var(--ink-sym); }
 
-.mod-wordmark .name { margin-top: auto; display: grid; gap: 0.12em; }
-.mod-wordmark .display { font-size: 3.3em; letter-spacing: 0.02em; line-height: 0.9; }
+.mod-wordmark .display { margin: auto 0; font-size: 2.45em; letter-spacing: 0.02em; line-height: 0.9; white-space: nowrap; }
 
 /* Shared module pieces. */
 .module .hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 0.9em; }
@@ -162,7 +161,7 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 
 /* weather */
 .mod-weather .hero { margin-top: auto; }
-.mod-weather .row > .hi-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mod-weather .head-city { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mod-weather .display.big.wide { font-size: 2.7em; }
 .mod-weather .foot { margin-top: 0.7em; padding-top: 0.55em; font-size: 0.82em; gap: 0.5em; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
 

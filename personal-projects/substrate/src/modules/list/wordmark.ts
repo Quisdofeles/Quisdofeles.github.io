@@ -1,8 +1,7 @@
 // SUBSTRATE:. in Thuast on a glass card, under a header like every other module's:
 //   // live_wallpaper   [v0.9.0]
-//   SUB
-//   STRATE:.
-// on two lines, so the card is close to square like the others.
+//   SUBSTRATE:.
+// Always one line (user asked).
 import { getVersion } from "@tauri-apps/api/app";
 import { el } from "../dom";
 import type { ModuleDef } from "../types";
@@ -20,9 +19,7 @@ const wordmark: ModuleDef = {
     const version = term("[v_]");
     const head = el("div", "row");
     head.append(term("// live_wallpaper"), version);
-    const name = el("div", "name");
-    name.append(el("span", "display", "SUB"), el("span", "display", "STRATE:."));
-    host.append(head, name);
+    host.append(head, el("span", "display", "SUBSTRATE:."));
     void getVersion().then((v) => setTerm(version, `[v${v}]`)).catch(() => {});
     return {};
   },

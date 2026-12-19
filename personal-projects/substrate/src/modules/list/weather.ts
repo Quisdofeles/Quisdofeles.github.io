@@ -1,8 +1,10 @@
 // Weather, small and near-square:
-//   ~ partly_cloudy        @shiremanstown_
+//   @shiremanstown_                [now]
+//                         ~ partly_cloudy
 //   32 °f           hi:42° | lo:27°
 //                         feels:26°
 //                          rain:10%
+// The condition has its own line: next to the city it was cut off (user: no clipped text).
 //   fri 44/30    sat 41/28    sun 38/25
 import type { Weather } from "../../bridge";
 import { setTerm, term } from "../../ui/term";
@@ -40,10 +42,10 @@ const weather: ModuleDef = {
   needs: { weather: true },
   mount(host) {
     host.classList.add("mod-weather");
-    const city = term(handle("locating"));
+    const city = term(handle("locating"), "head-city");
     const sky = term("~ --", "hi-word");
     const head = el("div", "row");
-    head.append(sky, city);
+    head.append(city, term("[now]"));
 
     const temp = el("span", "display big", "--");
     const left = el("div", "val");
@@ -52,7 +54,7 @@ const weather: ModuleDef = {
     const feel = term("feels:--°");
     const rain = term("rain:--%");
     const right = el("div", "side");
-    right.append(range, feel, rain);
+    right.append(sky, range, feel, rain);
     const hero = el("div", "hero");
     hero.append(left, right);
 

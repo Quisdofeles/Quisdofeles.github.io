@@ -112,10 +112,10 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   entries are ignored. `main.ts` saves the converted layout on load.
 - Adding a module = one file in `list/` default-exporting a `ModuleDef`.
 - Modules (one file each in `list/`, grid size w×h, all h 7):
-  - wordmark 12×7: `// live_wallpaper [v<version>]`, `SUB` / `STRATE:.` on two lines.
+  - wordmark 12×7: `// live_wallpaper [v<version>]`, `SUBSTRATE:.` on ONE line (user asked), centred.
   - date_time 10×7 (id `datetime`; old date + clock merged into it, `layout.ts → migrate`):
     `// weekday  wk_N`, time + [pm] + seconds, `DEC 18` + share of the day, the day as a bar.
-  - weather 10×7: `~ condition` and `@city_` in the head (condition truncates); temp left;
+  - weather 10×7: `@city_` in the head; temp left; condition (own line, never clipped),
     hi/lo, feels, rain right; next 3 days along the bottom. No graph (user wanted simple).
   - diagnostics 10×7 (id stays `system` so layouts keep it): one line per reading: cpu, gpu,
     ram, vram, disk_c, down, up = label, ASCII bar, value, dim extra (temperature, total
