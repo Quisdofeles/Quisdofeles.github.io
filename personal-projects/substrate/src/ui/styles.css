@@ -135,7 +135,7 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .module .row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.8em; white-space: nowrap; }
 .module .dim, .module .dim .sym { color: var(--ink-sym); }
 
-.mod-wordmark .display { margin: auto 0; font-size: 2.45em; letter-spacing: 0.02em; line-height: 0.9; white-space: nowrap; }
+.mod-wordmark .display { margin: auto 0; font-size: 2.3em; letter-spacing: 0.02em; line-height: 0.9; white-space: nowrap; }
 
 /* Shared module pieces. */
 .module .hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 0.9em; }
