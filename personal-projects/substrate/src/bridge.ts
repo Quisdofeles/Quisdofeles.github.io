@@ -72,12 +72,26 @@ export type FitMode = "fill" | "fit" | "stretch";
 /** The setup every monitor shares (key "all" in UiConfig.monitors). */
 export interface ViewConfig {
   media?: string | null;
-  /** Effect preset id ("" = no effect). */
+  /** Before v0.10: the effect every wallpaper shared (now each wallpaper has its own,
+   *  WallpaperSettings.effect; this one was copied to every wallpaper once). */
   effect?: string;
   /** Parked: transitions aren't picked in the UI right now; media switches crossfade. */
   transition?: string;
   /** Before v0.4: frame-slot widgets. Kept only so older versions still read their settings. */
   widgets?: Record<string, string>;
+}
+
+/** One wallpaper's own settings (ui.wallpapers[media id]), from its ./settings in the carousel. */
+export interface WallpaperSettings {
+  /** Effect preset id ("" or missing = no effect). */
+  effect?: string;
+  /** Transition preset ids (missing = the quick crossfade). */
+  entrance?: string;
+  exit?: string;
+  /** Leaving this wallpaper: exit then entrance (sequence), or the next one's entrance starts
+   *  early, by `overlap` (0–1) of the exit. */
+  connect?: "sequence" | "overlap";
+  overlap?: number;
 }
 
 /** A module on a monitor, in grid units from the top-left of the monitor's work area. */
@@ -122,6 +136,8 @@ export interface UiConfig {
   presets: Record<string, Preset>;
   /** Transition presets by id. */
   transitions: Record<string, TransitionPreset>;
+  /** Each wallpaper's own settings, by media id (fit stays in `fit`). */
+  wallpapers: Record<string, WallpaperSettings>;
   /** Module layout per monitor key (never "span:..."). */
   modules: Record<string, PlacedModule[]>;
   flags: Record<string, boolean>;
@@ -149,6 +165,7 @@ export const api = {
       fit: c?.fit ?? {},
       presets: c?.presets ?? {},
       transitions: c?.transitions ?? {},
+      wallpapers: c?.wallpapers ?? {},
       modules: c?.modules ?? {},
       flags: c?.flags ?? {},
       ring: c?.ring === true,
@@ -157,7 +174,7 @@ export const api = {
     };
   },
   /** Save one entry of a section (null deletes it). Every window hears substrate:config. */
-  saveUi: (section: "presets" | "transitions" | "modules" | "flags" | "look" | "dates", key: string, value: unknown) =>
+  saveUi: (section: "presets" | "transitions" | "wallpapers" | "modules" | "flags" | "look" | "dates", key: string, value: unknown) =>
     invoke("save_ui_config", { section, key, value: value ?? null }),
   saveView: (key: string, value: ViewConfig) => invoke("save_ui_config", { section: "monitors", key, value }),
   saveFit: (media: string, fit: FitMode) => invoke("save_ui_config", { section: "fit", key: media, value: fit }),

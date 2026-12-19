@@ -6,14 +6,15 @@
 // - overlays (media switcher, effect library, mixer, module library) that float over the
 //   viewport and never move the media.
 //
-// Shared by every monitor: media and effect preset. Per monitor: module layout.
+// Shared by every monitor: the media. Per wallpaper (media): effect, entrance, exit, connect,
+// fit. Per monitor: module layout.
 import "@fontsource/share-tech-mono/400.css";
 import "./ui/styles.css";
-import { api, events, type FitMode, type MediaItem, type Metrics, type NowPlaying, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
+import { api, events, type WallpaperSettings, type FitMode, type MediaItem, type Metrics, type NowPlaying, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
 import { clonePreset, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
 import { ModuleLayer } from "./modules/host";
 import { FIT, defaultLayout, gridFor, type Rect } from "./modules/layout";
-import { NO_PLAN, Renderer, type TransitionPlan, type Viewport } from "./render/compositor";
+import { Renderer, type TransitionPlan, type Viewport } from "./render/compositor";
 import type { Layer, Preset } from "./render/effects/types";
 import { createContext } from "./render/gl";
 import { createSource } from "./render/sources";
@@ -94,9 +95,7 @@ class Wall {
       const old = keys.map((k) => all[k]).find((v) => v?.media) ?? (keys.length ? all[keys[0]] : undefined);
       all[SHARED] = old ? structuredClone(old) : { media: null, effect: "" };
     }
-    const v = all[SHARED];
-    if (v.effect === "clean" || (v.effect && !this.config.presets[v.effect])) v.effect = ""; // gone, or the old placeholder
-    return v;
+    return all[SHARED];
   }
   private saveView() {
     void api.saveView(SHARED, this.view());
@@ -110,6 +109,51 @@ class Wall {
   }
   private layersFor(id: string | undefined): Layer[] {
     return (id && this.config.presets[id]?.layers) || [];
+  }
+  /** A wallpaper's own settings (empty when never set). */
+  private wallpaper(media: string | null | undefined): WallpaperSettings {
+    return (media && this.config.wallpapers[media]) || {};
+  }
+  /** The effect preset a wallpaper uses ("" = none, or its preset was deleted). */
+  private effectOf(media: string | null | undefined): string {
+    const id = this.wallpaper(media).effect ?? "";
+    return this.config.presets[id] ? id : "";
+  }
+  private saveWallpaper(media: string, patch: Partial<WallpaperSettings>) {
+    const next = { ...this.wallpaper(media), ...patch };
+    for (const k of Object.keys(next) as (keyof WallpaperSettings)[]) if (next[k] === "") delete next[k];
+    this.config.wallpapers[media] = next;
+    void api.saveUi("wallpapers", media, next);
+  }
+  /** Switching from one wallpaper to another: the old one's exit and connect, the new one's entrance. */
+  private planFor(from: string | null, to: string | null): TransitionPlan {
+    const t = this.config.transitions;
+    const a = this.wallpaper(from);
+    const b = this.wallpaper(to);
+    return {
+      exit: (from && a.exit && t[a.exit]) || null,
+      entrance: (to && b.entrance && t[b.entrance]) || null,
+      connect: a.connect === "overlap" ? "overlap" : "sequence",
+      overlap: a.overlap ?? 0.5,
+    };
+  }
+
+  /**
+   * v0.10: effects became per wallpaper. Every wallpaper keeps what it showed before: the old
+   * shared effect is copied to each one, once.
+   */
+  private async migrateEffects() {
+    if (this.config.flags.wallpaperEffects) return;
+    const shared = this.view().effect;
+    if (shared && this.config.presets[shared]) {
+      for (const m of this.media) {
+        if (this.config.wallpapers[m.id]?.effect !== undefined) continue;
+        this.config.wallpapers[m.id] = { ...this.config.wallpapers[m.id], effect: shared };
+        await api.saveUi("wallpapers", m.id, this.config.wallpapers[m.id]);
+      }
+    }
+    this.config.flags.wallpaperEffects = true;
+    await api.saveUi("flags", "wallpaperEffects", true);
   }
 
   /** Stretch = one picture across every monitor; anything else = monitors mirror each other. */
@@ -150,6 +194,7 @@ class Wall {
     [this.config, this.media] = await Promise.all([api.getConfig(), api.listMedia()]);
     await this.seedPresets();
     await this.seedTransitions();
+    await this.migrateEffects();
 
     // The media fills the whole window (full bleed, under the taskbar too, like any wallpaper);
     // each monitor's modules and pill float over it inside that monitor's work area.
@@ -217,14 +262,16 @@ class Wall {
       (this.panel as OpenPanel & { lib?: { render(): void } }).lib?.render();
   }
 
-  /** (Re)load the saved media into the viewport, with the shared effect preset. */
-  private async showCurrent(plan: TransitionPlan = NO_PLAN) {
+  /** (Re)load the saved media into the viewport with its own effect, through its transitions. */
+  private async showCurrent(plan?: TransitionPlan) {
     const v = this.view();
+    plan ??= this.planFor(this.shown.media, v.media ?? null);
     this.shown.media = v.media ?? null;
     if (v.media && !this.media.some((m) => m.id === v.media)) this.media = await api.listMedia(); // maybe just added
     const found = this.media.find((m) => m.id === v.media) ?? null;
-    const layers = this.mixer ? this.viewport.layers : this.layersFor(v.effect);
-    this.shown.effect = v.effect ?? "";
+    const effect = this.effectOf(v.media);
+    const layers = this.mixer ? this.viewport.layers : this.layersFor(effect);
+    this.shown.effect = effect;
     this.shown.layers = JSON.stringify(layers);
     this.viewport.layers = layers;
     this.setGlassBlur(layers);
@@ -235,11 +282,11 @@ class Wall {
 
   /** Put the saved preset on the wallpaper (live, no reload) if it changed. */
   private applyEffect() {
-    const v = this.view();
-    const layers = this.layersFor(v.effect);
+    const effect = this.effectOf(this.view().media);
+    const layers = this.layersFor(effect);
     const json = JSON.stringify(layers);
-    if ((v.effect ?? "") === this.shown.effect && json === this.shown.layers) return;
-    this.shown.effect = v.effect ?? "";
+    if (effect === this.shown.effect && json === this.shown.layers) return;
+    this.shown.effect = effect;
     this.shown.layers = json;
     this.viewport.setLayers(layers);
     this.setGlassBlur(layers);
@@ -313,11 +360,6 @@ class Wall {
     const area = { key, rect, el, modules, hint, chip: null } as unknown as Area;
     area.pill = new Pill(el, {
       pick: (kind) => this.onPill(area, kind),
-      fit: () => {
-        const id = this.view().media;
-        return id ? this.fitFor(id) : null;
-      },
-      setFit: (fit) => this.setFit(fit),
     });
     el.append(hint);
 
@@ -349,12 +391,11 @@ class Wall {
     this.openSwitcher(area);
   }
 
-  /** Fit for the current media (saved per media). */
-  private setFit(fit: FitMode) {
-    const id = this.view().media;
-    if (!id) return;
+  /** A wallpaper's fit (saved per media; shows at once when it's the one on screen). */
+  private setFit(id: string, fit: FitMode) {
     this.config.fit[id] = fit;
     void api.saveFit(id, fit);
+    if (this.view().media !== id) return;
     this.viewport.setFit(fit);
     this.syncSpan();
   }
@@ -416,9 +457,25 @@ class Wall {
         for (const a of this.areas) a.pill.render();
       },
       onClose: () => {
+        area.pill.setSuppressed(false);
         if (this.panel !== panel) return;
         this.setPanel(null);
         area.pill.hide(); // closing the carousel puts the card away too
+      },
+      settingsShown: (open) => {
+        area.pill.setSuppressed(open);
+        if (!open) area.pill.show();
+      },
+      settings: {
+        effects: () => this.presets(),
+        transitions: () => sortTransitions(this.config.transitions),
+        get: (id) => this.wallpaper(id),
+        set: (id, patch) => {
+          this.saveWallpaper(id, patch);
+          if (id === this.view().media) this.applyEffect();
+        },
+        fit: (id) => this.fitFor(id),
+        setFit: (id, fit) => this.setFit(id, fit),
       },
     });
     const panel: OpenPanel = { kind: "media", area, close: () => sw.close() };
@@ -426,19 +483,14 @@ class Wall {
     void sw.open();
   }
 
-  private openEffects(area: Area) {
+  private openEffects(area: Area, picked: string | null = null) {
     // The library takes the bottom of the screen: the control card steps aside (as for modules).
     area.pill.setSuppressed(true);
     const lib: EffectsLibrary = new EffectsLibrary(
       area.el,
       {
         presets: () => this.presets(),
-        current: () => this.view().effect ?? "",
-        apply: (id) => {
-          this.view().effect = id;
-          this.saveView();
-          this.applyEffect();
-        },
+        current: () => this.effectOf(this.view().media),
         create: () => this.openMixer(area, { id: newPresetId(), name: nextPresetName(this.config.presets), layers: [], created: Date.now() }, true),
         edit: (id) => {
           const p = this.config.presets[id];
@@ -449,15 +501,12 @@ class Wall {
           if (!p) return;
           const copy = clonePreset(p, { id: newPresetId(), name: `${p.name}_copy`.slice(0, 32), created: Date.now() });
           this.savePreset(copy);
-          lib.render();
+          return copy.id;
         },
         remove: (id) => {
+          // Wallpapers using it fall back to no effect (effectOf ignores missing presets).
           delete this.config.presets[id];
           void api.saveUi("presets", id, null);
-          if (this.view().effect === id) {
-            this.view().effect = "";
-            this.saveView();
-          }
           this.applyEffect();
         },
         preview: (p) => this.viewport.snapshot(p.layers, 184, 104),
@@ -468,17 +517,16 @@ class Wall {
         },
       },
       `${this.view().media ?? ""}|${this.viewport.rect.width}`,
+      picked,
     );
     const panel: OpenPanel & { lib: EffectsLibrary } = { kind: "effects", area, close: () => lib.close(), lib };
     this.setPanel(panel);
   }
 
-  /** Save a preset and make it the shared effect. */
+  /** Save a preset: every wallpaper using it changes with it. */
   private savePreset(p: Preset) {
     this.config.presets[p.id] = p;
     void api.saveUi("presets", p.id, p);
-    this.view().effect = p.id;
-    this.saveView();
     this.applyEffect();
   }
 
@@ -493,7 +541,7 @@ class Wall {
       void api.setFront(false);
       area.pill.setSuppressed(false);
       area.el.classList.remove("mixing");
-      this.openEffects(area); // back to the library, showing the result
+      this.openEffects(area, draft.id); // back to the library, showing the result
     };
     this.mixer = new Mixer(area.el, draft, isNew, {
       onChange: (layers) => {

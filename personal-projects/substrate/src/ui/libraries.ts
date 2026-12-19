@@ -1,8 +1,10 @@
 // The library panels that rise from the control pill.
 //
 // Effects library: saved presets as cards with a still preview of the current media through
-// each one. Click a card to apply it. "+ new" / "./edit" open the mixer; "./duplicate";
-// "./delete" asks for a second click.
+// each one. A place to make and edit presets: click a card to pick it, then "./edit" (the
+// mixer), "./duplicate" or "./delete" (asks for a second click); "+ new". Wallpapers choose
+// their preset in their own ./settings (carousel); editing a preset changes every wallpaper
+// using it.
 //
 // Modules library: every module; click to add it to this monitor, click again to remove.
 // The dot grid is up while it is open; drag modules on the wallpaper; "> done" closes.
@@ -68,11 +70,12 @@ function scrollable(shelf: HTMLElement): HTMLElement {
 
 export interface EffectsLibraryHost {
   presets(): Preset[];
+  /** The preset the wallpaper on screen uses ("" = none): picked first, marked [in_use]. */
   current(): string;
-  apply(id: string): void;
   create(): void;
   edit(id: string): void;
-  duplicate(id: string): void;
+  /** Returns the copy's id. */
+  duplicate(id: string): string | undefined;
   remove(id: string): void;
   /** Still preview of the current media through these layers (null: no media yet). */
   preview(preset: Preset): HTMLCanvasElement | null;
@@ -93,8 +96,10 @@ export class EffectsLibrary {
   private confirmTimer = 0;
   private closed = false;
   private queue = 0;
+  private picked: string | null;
 
-  constructor(root: HTMLElement, private host: EffectsLibraryHost, private mediaKey: string) {
+  constructor(root: HTMLElement, private host: EffectsLibraryHost, private mediaKey: string, picked: string | null = null) {
+    this.picked = picked ?? (host.current() || null);
     this.catcher.className = "catcher";
     this.catcher.addEventListener("click", () => this.close());
     this.catcher.addEventListener("mousedown", (e) => (e.button === 3 || e.button === 4) && this.close());
@@ -109,8 +114,12 @@ export class EffectsLibrary {
     title.append(term("// effects.library"), this.count);
     const actions = document.createElement("div");
     actions.className = "actions";
-    this.editBtn = cmd("./edit", () => this.host.current() && this.host.edit(this.host.current()));
-    this.dupBtn = cmd("./duplicate", () => this.host.current() && this.host.duplicate(this.host.current()));
+    this.editBtn = cmd("./edit", () => this.picked && this.host.edit(this.picked));
+    this.dupBtn = cmd("./duplicate", () => {
+      if (!this.picked) return;
+      this.picked = this.host.duplicate(this.picked) ?? this.picked;
+      this.render();
+    });
     this.delBtn = cmd("./delete", () => this.onDelete());
     actions.append(cmd("+ new", () => this.host.create()), this.editBtn, this.dupBtn, this.delBtn);
     head.append(title, actions);
@@ -127,14 +136,13 @@ export class EffectsLibrary {
   render() {
     if (this.closed) return;
     const presets = this.host.presets();
-    const current = this.host.current();
+    if (!presets.some((p) => p.id === this.picked)) this.picked = presets[0]?.id ?? null;
     setTerm(this.count, `[${presets.length}]`);
-    for (const b of [this.editBtn, this.dupBtn, this.delBtn]) b.disabled = !current;
+    for (const b of [this.editBtn, this.dupBtn, this.delBtn]) b.disabled = !this.picked;
     this.shelf.innerHTML = "";
-    this.shelf.append(this.card(null, current === ""));
     const pending: [Preset, HTMLElement][] = [];
     for (const p of presets) {
-      const c = this.card(p, p.id === current);
+      const c = this.card(p, p.id === this.picked);
       this.shelf.append(c);
       pending.push([p, c.querySelector(".thumb")!]);
     }
@@ -164,32 +172,27 @@ export class EffectsLibrary {
     this.queue = requestAnimationFrame(next);
   }
 
-  private card(p: Preset | null, on: boolean) {
+  private card(p: Preset, on: boolean) {
     const b = document.createElement("button");
     b.className = "preset-card";
     b.classList.toggle("on", on);
     const thumb = document.createElement("div");
     thumb.className = "thumb";
-    if (!p) {
-      const none = document.createElement("div");
-      none.className = "none";
-      none.append(term("// raw_media"));
-      thumb.append(none);
-    }
-    const name = term(`${on ? "> " : ""}${p ? p.name : "none"}`, "name", "div");
-    const layers = p ? p.layers.length : 0;
-    const meta = term(p ? `${layers} layer${layers === 1 ? "" : "s"}` : "no effect", "meta", "div");
+    const name = term(`${on ? "> " : ""}${p.name}`, "name", "div");
+    const layers = p.layers.length;
+    const inUse = p.id === this.host.current() ? " | in_use" : "";
+    const meta = term(`${layers} layer${layers === 1 ? "" : "s"}${inUse}`, "meta", "div");
     b.append(thumb, name, meta);
     b.addEventListener("click", (e) => {
       e.stopPropagation();
-      this.host.apply(p?.id ?? "");
+      this.picked = p.id;
       this.render();
     });
     return b;
   }
 
   private onDelete() {
-    const id = this.host.current();
+    const id = this.picked;
     if (!id) return;
     if (this.delBtn.dataset.armed) {
       clearTimeout(this.confirmTimer);

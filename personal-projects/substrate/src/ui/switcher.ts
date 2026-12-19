@@ -2,12 +2,14 @@
 // The media keeps playing full size underneath; the backdrop blur exists only while open.
 //
 // Scroll or click a side card to spin. Click the centre card to apply. Click empty space to close.
-// Under the centre card: ./delete (asks once: > confirm_delete) removes the file to the Recycle Bin.
-// Fit lives on the control card (opened with it), not here.
+// Under the centre card: ./settings opens that wallpaper's settings (effect, entrance, exit,
+// connect, fit: ui/wallpaper_settings.ts) in a panel below; ./delete (asks once:
+// > confirm_delete) removes the file to the Recycle Bin.
 import { api, fileUrl, mediaUrl, type MediaItem } from "../bridge";
 import { makeThumb, subtitle } from "../media/library";
 import type { Rect } from "../modules/layout";
 import { setTerm, termHtml } from "./term";
+import { WallpaperSettingsPanel, type SettingsHost } from "./wallpaper_settings";
 
 export interface SwitcherHost {
   /** Area to cover (CSS px, relative to the overlay root). */
@@ -17,6 +19,9 @@ export interface SwitcherHost {
   /** A media file was deleted (to the Recycle Bin). */
   deleted(id: string): void;
   onClose(): void;
+  settings: SettingsHost;
+  /** The settings panel opened or closed (the control card steps aside for it). */
+  settingsShown(open: boolean): void;
 }
 
 const ADD = "__add__";
@@ -33,6 +38,7 @@ export class Switcher {
   private lastWheel = 0;
   private preview: HTMLVideoElement | null = null;
   private closed = false;
+  private settings: WallpaperSettingsPanel | null = null;
 
   constructor(private root: HTMLElement, private host: SwitcherHost) {}
 
@@ -104,6 +110,7 @@ export class Switcher {
     });
     this.caption.style.top = `calc(50% + ${h / 2 - 6}px)`;
     this.actions.style.top = `calc(50% + ${h / 2 + 62}px)`;
+    if (this.settings) this.settings.el.style.top = `calc(50% + ${h / 2 + 104}px)`;
     this.layout();
   }
 
@@ -177,6 +184,9 @@ export class Switcher {
 
   private updateCaption() {
     const item = this.items[this.index];
+    this.settings?.show(item?.id ?? null);
+    this.settings?.el.classList.toggle("gone", !item);
+    this.fitLift();
     if (!item) {
       this.caption.innerHTML = `<div class="name t">${termHtml("> add_media")}</div><div class="sub t">${termHtml("images | videos | shaders | 3d_scenes")}</div>`;
       this.actions.style.display = "none";
@@ -191,6 +201,17 @@ export class Switcher {
   private renderActions(item: MediaItem) {
     this.actions.style.display = "flex";
     this.actions.innerHTML = "";
+    if (!this.confirming) {
+      const s = document.createElement("button");
+      s.className = "cmd t" + (this.settings ? " on" : "");
+      setTerm(s, this.settings ? "> settings" : "./settings");
+      s.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.toggleSettings();
+        this.renderActions(item);
+      });
+      this.actions.append(s);
+    }
     const b = document.createElement("button");
     b.className = "cmd t" + (this.confirming ? " on" : "");
     setTerm(b, this.confirming ? "> confirm_delete" : "./delete");
@@ -213,6 +234,37 @@ export class Switcher {
       });
       this.actions.append(c);
     }
+  }
+
+  private toggleSettings() {
+    if (this.settings) {
+      this.settings.el.remove();
+      this.settings = null;
+      this.host.settingsShown(false);
+    } else {
+      this.host.settingsShown(true);
+      this.settings = new WallpaperSettingsPanel(this.host.settings, () => {
+        this.toggleSettings();
+        const item = this.items[this.index];
+        if (item) this.renderActions(item);
+      });
+      this.el.append(this.settings.el);
+      this.settings.show(this.items[this.index]?.id ?? null);
+      const { h } = this.sizes();
+      this.settings.el.style.top = `calc(50% + ${h / 2 + 104}px)`;
+    }
+    this.fitLift();
+  }
+
+  /** Lift the carousel just enough that the settings panel fits on screen. */
+  private fitLift() {
+    let lift = 0;
+    if (this.settings && !this.settings.el.classList.contains("gone")) {
+      this.el.style.setProperty("--lift", "0px");
+      const bottom = this.settings.el.getBoundingClientRect().bottom - this.el.getBoundingClientRect().top;
+      lift = Math.max(0, bottom - (this.host.area.height - 28));
+    }
+    this.el.style.setProperty("--lift", `${Math.ceil(lift)}px`);
   }
 
   private async remove(item: MediaItem) {

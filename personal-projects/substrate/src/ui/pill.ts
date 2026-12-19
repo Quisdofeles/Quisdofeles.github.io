@@ -1,44 +1,28 @@
 // The control card: bottom centre of a monitor. A side mouse button (back / forward) on the
-// wallpaper opens the media carousel with this card under it (press again to close both). Two labelled rows:
+// wallpaper opens the media carousel with this card under it (press again to close both):
 //   // configure  ./effects ./transitions ./modules   (the open panel reads "> name")
-//   // display    [fill] fit stretch         (for the current media; hidden without media)
-// Labels sit a step dimmer than the commands.
-import type { FitMode } from "../bridge";
+// The label sits a step dimmer than the commands. Fit moved to each wallpaper's ./settings (v0.10).
 import { setTerm, term } from "./term";
 
 export type PillKind = "effects" | "transitions" | "modules";
 const KINDS: PillKind[] = ["effects", "transitions", "modules"];
-const FITS: FitMode[] = ["fill", "fit", "stretch"];
 
 export interface PillHooks {
   pick(kind: PillKind): void;
-  /** The current media's fit, or null when there's no media. */
-  fit(): FitMode | null;
-  setFit(fit: FitMode): void;
 }
 
 export class Pill {
   readonly el = document.createElement("nav");
   private buttons = new Map<PillKind, HTMLButtonElement>();
-  private fitButtons = new Map<FitMode, HTMLButtonElement>();
-  private fitRow: HTMLElement;
   private active: string | null = null;
   private suppressed = false;
 
-  constructor(area: HTMLElement, private hooks: PillHooks) {
+  constructor(area: HTMLElement, hooks: PillHooks) {
     this.el.className = "pill-bar glass pill";
     const openRow = this.row("// configure");
     for (const k of KINDS) {
       const b = this.button(openRow, () => hooks.pick(k));
       this.buttons.set(k, b);
-    }
-    this.fitRow = this.row("// display");
-    for (const f of FITS) {
-      const b = this.button(this.fitRow, () => {
-        hooks.setFit(f);
-        this.render();
-      });
-      this.fitButtons.set(f, b);
     }
     this.render();
     area.append(this.el);
@@ -69,17 +53,11 @@ export class Pill {
     return b;
   }
 
-  /** Refresh both rows (e.g. the media or its fit changed elsewhere). */
+  /** Refresh the buttons. */
   render() {
     for (const [k, b] of this.buttons) {
       setTerm(b, this.active === k ? `> ${k}` : `./${k}`);
       b.classList.toggle("on", this.active === k);
-    }
-    const fit = this.hooks.fit();
-    this.fitRow.hidden = fit === null;
-    for (const [f, b] of this.fitButtons) {
-      setTerm(b, fit === f ? `[${f}]` : f);
-      b.classList.toggle("on", fit === f);
     }
   }
 
