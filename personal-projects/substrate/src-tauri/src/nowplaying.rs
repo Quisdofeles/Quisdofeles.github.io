@@ -25,8 +25,8 @@ pub struct NowPlaying {
     pub artist: String,
     /// Short lowercase app name, e.g. "spotify", "chrome".
     pub app: String,
-    /// For a browser: the site playing, from its window title ("youtube", "twitch", ...).
-    /// Empty when unknown or not a browser.
+    /// For a browser: the site playing ("youtube", "spotify", ...), from the title of the tab
+    /// playing it (any tab, not just the one on screen). Empty when unknown or not a browser.
     pub site: String,
     pub playing: bool,
     /// Seconds into the track when this was sent (the page keeps counting while playing).
@@ -132,36 +132,123 @@ fn site_in(title: &str) -> Option<&'static str> {
     SITES.iter().find(|(k, _)| hay.contains(k)).map(|(_, v)| *v)
 }
 
-/// Titles of all visible top-level windows.
-fn window_titles() -> Vec<String> {
+/// Visible top-level windows: (handle, title, class).
+fn windows() -> Vec<(isize, String, String)> {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWindowVisible};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowTextW, IsWindowVisible};
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-        let out = &mut *(l as *mut Vec<String>);
+        let out = &mut *(l as *mut Vec<(isize, String, String)>);
         if IsWindowVisible(h) != 0 {
             let mut buf = [0u16; 512];
             let n = GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32);
             if n > 0 {
-                out.push(String::from_utf16_lossy(&buf[..n as usize]));
+                let mut cls = [0u16; 128];
+                let c = GetClassNameW(h, cls.as_mut_ptr(), cls.len() as i32);
+                out.push((h as isize, String::from_utf16_lossy(&buf[..n as usize]), String::from_utf16_lossy(&cls[..c.max(0) as usize])));
             }
         }
         1
     }
-    let mut out: Vec<String> = Vec::new();
+    let mut out = Vec::new();
     unsafe { EnumWindows(Some(each), &mut out as *mut _ as LPARAM) };
     out
 }
 
-/// Which site a browser is playing: the window showing this title, else any window on a known site.
-fn browser_site(media_title: &str) -> String {
-    let titles = window_titles();
-    let key: String = media_title.to_lowercase().chars().take(24).collect();
-    if !key.trim().is_empty() {
-        if let Some(s) = titles.iter().filter(|t| t.to_lowercase().contains(&key)).find_map(|t| site_in(t)) {
-            return s.into();
+/// Browser main windows: Chromium-based (Chrome, Edge, Brave, Opera, Vivaldi, Arc) and Firefox.
+const BROWSER_CLASSES: &[&str] = &["Chrome_WidgetWin_1", "MozillaWindowClass"];
+
+/// Every tab title in a browser window, through UI Automation (the tab strip, not the page:
+/// the walk never goes into a document, so pages don't get their accessibility switched on).
+fn tab_titles(uia: &windows::Win32::UI::Accessibility::IUIAutomation, hwnd: isize) -> Vec<String> {
+    use windows::Win32::UI::Accessibility::{UIA_DocumentControlTypeId, UIA_TabItemControlTypeId};
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(root) = uia.ElementFromHandle(windows::Win32::Foundation::HWND(hwnd as *mut _)) else { return out };
+        let Ok(walker) = uia.ControlViewWalker() else { return out };
+        // Breadth-first, a few levels deep, with a cap on how many elements are looked at.
+        let mut level = vec![root];
+        let mut seen = 0;
+        for _ in 0..12 {
+            let mut next = Vec::new();
+            for el in &level {
+                let mut child = walker.GetFirstChildElement(el).ok();
+                while let Some(c) = child {
+                    seen += 1;
+                    match c.CurrentControlType() {
+                        Ok(t) if t == UIA_TabItemControlTypeId => {
+                            if let Ok(name) = c.CurrentName() {
+                                out.push(name.to_string());
+                            }
+                        }
+                        Ok(t) if t == UIA_DocumentControlTypeId => {}
+                        _ => next.push(c.clone()),
+                    }
+                    child = walker.GetNextSiblingElement(&c).ok();
+                }
+            }
+            if next.is_empty() || seen > 600 {
+                break;
+            }
+            level = next;
         }
     }
-    titles.iter().find_map(|t| site_in(t)).unwrap_or("").into()
+    out
+}
+
+/// The site of the tab playing this track. A tab title names its site ("Video - YouTube"),
+/// except Spotify's web player, whose tab reads "Song • Artist".
+fn site_of_tabs(tabs: &[String], title: &str, artist: &str) -> Option<&'static str> {
+    let key: String = title.to_lowercase().chars().take(24).collect();
+    let lower: Vec<String> = tabs.iter().map(|t| t.to_lowercase()).collect();
+    let mut playing: Vec<String> = if key.trim().is_empty() { Vec::new() } else { lower.iter().filter(|t| t.contains(&key)).cloned().collect() };
+    // No tab shows the title (a stream named differently): Chromium marks the tab making
+    // sound "- Audio playing".
+    if playing.is_empty() {
+        playing = lower.into_iter().filter(|t| t.contains("audio playing")).collect();
+    }
+    if let Some(s) = playing.iter().find_map(|t| site_in(t)) {
+        return Some(s);
+    }
+    let a = artist.to_lowercase();
+    playing.iter().any(|t| t.contains(" • ") && (a.is_empty() || t.contains(a.split(',').next().unwrap_or("").trim()))).then_some("spotify")
+}
+
+/// Last answer, by track: tabs are only read again when the track changes (or, when nothing
+/// was found, every 10 s), so the browser isn't asked every second.
+static SITE_CACHE: Mutex<Option<(String, String, std::time::Instant)>> = Mutex::new(None);
+
+/// Which site a browser is playing.
+fn browser_site(media_title: &str, artist: &str) -> String {
+    let track = format!("{media_title}\u{1}{artist}");
+    if let Ok(c) = SITE_CACHE.lock() {
+        if let Some((t, site, at)) = c.as_ref() {
+            if *t == track && (!site.is_empty() || at.elapsed() < Duration::from_secs(10)) {
+                return site.clone();
+            }
+        }
+    }
+    let wins = windows();
+    let mut site: Option<&'static str> = None;
+    // Every tab of every browser window.
+    let uia: Option<windows::Win32::UI::Accessibility::IUIAutomation> = unsafe {
+        windows::Win32::System::Com::CoCreateInstance(&windows::Win32::UI::Accessibility::CUIAutomation, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER).ok()
+    };
+    if let Some(uia) = &uia {
+        for (h, _, class) in wins.iter().filter(|(_, _, c)| BROWSER_CLASSES.contains(&c.as_str())) {
+            let _ = class;
+            if let Some(s) = site_of_tabs(&tab_titles(uia, *h), media_title, artist) {
+                site = Some(s);
+                break;
+            }
+        }
+    }
+    // Fallback: the window titles (the tab on screen in each window).
+    let titles: Vec<String> = wins.into_iter().map(|(_, t, _)| t).collect();
+    let site = site.or_else(|| site_of_tabs(&titles, media_title, artist)).unwrap_or("").to_string();
+    if let Ok(mut c) = SITE_CACHE.lock() {
+        *c = Some((track, site.clone(), std::time::Instant::now()));
+    }
+    site
 }
 
 fn current() -> NowPlaying {
@@ -170,7 +257,7 @@ fn current() -> NowPlaying {
         .and_then(|s| read(&s))
         .map(|mut n| {
             if BROWSERS.contains(&n.app.as_str()) {
-                n.site = browser_site(&n.title);
+                n.site = browser_site(&n.title, &n.artist);
             }
             n
         })
@@ -217,4 +304,24 @@ pub fn spawn(app: AppHandle) {
             }
         })
         .expect("failed to start now playing thread");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::site_of_tabs;
+    #[test]
+    fn sites_from_tabs() {
+        let tabs = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Spotify's web player in a background tab (real Chrome tab names).
+        let t = tabs(&["I'll Do It - Slowed • deprezz - Audio playing", "Substrate:. roadmap - Claude - High memory usage - 1.1 GB"]);
+        assert_eq!(site_of_tabs(&t, "I'll Do It - Slowed", "deprezz"), Some("spotify"));
+        // YouTube behind another tab.
+        let t = tabs(&["Inbox - Gmail", "Lofi beats to study to - YouTube - Audio playing"]);
+        assert_eq!(site_of_tabs(&t, "Lofi beats to study to", "Lofi Girl"), Some("youtube"));
+        // A Twitch stream whose media title isn't in the tab: the audio marker finds it.
+        let t = tabs(&["somechannel - Twitch - Audio playing", "Docs"]);
+        assert_eq!(site_of_tabs(&t, "Just Chatting", "somechannel"), Some("twitch"));
+        // Nothing to go on.
+        assert_eq!(site_of_tabs(&tabs(&["Docs"]), "Song", "Artist"), None);
+    }
 }

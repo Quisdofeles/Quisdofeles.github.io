@@ -172,7 +172,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
     card); down/up bars run against a decaying peak. Net from `metrics.rs → net_totals`.
   - now_playing 10×7: `> playing [app]`, logo + title/artist, time bar, ./prev ./pause ./next.
     Windows media controls (`nowplaying.rs`, GSMTC); logo of the site (browser tab, from
-    window titles) or app, white, from `simple-icons` (`modules/logos.ts`).
+    every browser tab's title via UI Automation, so it works when the tab isn't the active one: the tab matching the track title, else the one marked "Audio playing"; Spotify web tabs read `song • artist`) or app, white, from `simple-icons` (`modules/logos.ts`).
   - calendar 8×7: `DEC` and a countdown to the next marked date (`• in_6d`, its name is the
     tooltip) in the head; 6-week grid fills the rest, other months' days faint. Major US
     holidays get a dot (computed per year, Easter included); the user's own dates (`ui.dates`,
