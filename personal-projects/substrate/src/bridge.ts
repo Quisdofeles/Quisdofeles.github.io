@@ -84,11 +84,12 @@ export interface PlacedModule {
   id: string;
   x: number;
   y: number;
-  /** Size in grid units, if the user resized it (else the module's default size). */
+  /** Size in grid units, only in layouts saved before v0.8 (modules can't be resized now). */
   w?: number;
   h?: number;
-  /** Set once the layout uses the content-fitted sizes (v0.7); older saves are converted. */
-  fit?: 1;
+  /** Which module sizes the layout was saved with (1: v0.7, 2: v0.8 one height); older saves
+   *  are converted (layout.ts → refit). */
+  fit?: 1 | 2;
 }
 
 export interface Weather {

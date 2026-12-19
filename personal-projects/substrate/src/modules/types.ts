@@ -1,5 +1,5 @@
-// Modules: cards placed on a monitor's grid. The user adds, removes, moves and scales them
-// (same shape), and sets one corner radius for all; nothing inside is configurable.
+// Modules: cards placed on a monitor's grid. The user adds, removes and moves them (one
+// height, no resizing; touching cards merge) and sets one corner radius for all.
 //
 // Adding a module = adding ONE file in ./list/ that default-exports a ModuleDef.
 import type { Metrics, NowPlaying, Weather } from "../bridge";

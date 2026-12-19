@@ -113,35 +113,6 @@ export class Bar {
   }
 }
 
-const SVG = "http://www.w3.org/2000/svg";
-
-/** A small live graph of the last `size` values (filled area + line), grayscale. */
-export class Spark {
-  readonly el = document.createElementNS(SVG, "svg");
-  private area = document.createElementNS(SVG, "path");
-  private line = document.createElementNS(SVG, "path");
-  private values: number[] = [];
-  /** max: fixed top of the scale (e.g. 100 for %); omit to follow the largest value shown. */
-  constructor(private size = 60, private max?: number, private floor = 1) {
-    this.el.setAttribute("class", "spark");
-    this.el.setAttribute("viewBox", `0 0 ${size - 1} 100`);
-    this.el.setAttribute("preserveAspectRatio", "none");
-    this.area.setAttribute("class", "spark-area");
-    this.line.setAttribute("class", "spark-line");
-    this.el.append(this.area, this.line);
-  }
-  push(v: number | undefined) {
-    this.values.push(v !== undefined && Number.isFinite(v) ? Math.max(0, v) : 0);
-    if (this.values.length > this.size) this.values.shift();
-    const top = this.max ?? Math.max(this.floor, ...this.values) * 1.15;
-    const off = this.size - this.values.length;
-    const pts = this.values.map((val, i) => `${i + off},${(100 - (Math.min(val, top) / top) * 96).toFixed(1)}`);
-    if (!pts.length) return;
-    this.line.setAttribute("d", `M${pts.join(" L")}`);
-    this.area.setAttribute("d", `M${off},100 L${pts.join(" L")} L${this.size - 1},100 Z`);
-  }
-}
-
 /** Fill in a weather value: 31.6 → "32°", missing → "--°". */
 export const deg = (n: number | null | undefined) => (n === null || n === undefined || Number.isNaN(n) ? "--°" : `${Math.round(n)}°`);
 

@@ -1,6 +1,5 @@
-// Weather:
-//   > weather                       @shiremanstown_
-//                                    ~ partly_cloudy
+// Weather (the sky sits in the header so the card keeps the one module height):
+//   ~ partly_cloudy                 @shiremanstown_
 //                                    hi:42° | lo:27°
 //   32 °f                        feels:26° | hum:71%
 //                               wind:8mph | rain:10%
@@ -36,26 +35,26 @@ const weather: ModuleDef = {
   id: "weather",
   name: "weather",
   order: 40,
-  w: 15,
-  h: 9,
+  w: 16,
+  h: 8,
   card: true,
   needs: { weather: true },
   mount(host) {
     host.classList.add("mod-weather");
     const city = term(handle("locating"));
+    const sky = term("~ --", "hi-word");
     const head = el("div", "row");
-    head.append(term("> weather"), city);
+    head.append(sky, city);
 
     const temp = el("span", "display big", "--");
     const left = el("div", "val");
     left.append(temp, term("°f"));
-    const sky = term("~ --", "hi-word");
     const range = term("hi:--° | lo:--°");
     const feel = term("feels:--° | hum:--%");
     const wind = term("wind:--mph | rain:--%");
     const right = el("div", "side");
     const sun = term("sun:--");
-    right.append(sky, range, feel, wind, sun);
+    right.append(range, feel, wind, sun);
     const hero = el("div", "hero");
     hero.append(left, right);
 

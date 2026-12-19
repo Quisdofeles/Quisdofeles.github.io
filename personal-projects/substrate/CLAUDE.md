@@ -62,8 +62,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   card: `./delete` → `> confirm_delete` / `./keep` (file goes to the Recycle Bin,
   `media.rs → delete_media`). Thumbnails are 1280px wide (cache key suffix `-hd`).
 - Module edit mode: the wallpaper dims (`.edit-dim`); the grid snaps but is NOT drawn (user
-  asked). Drag modules (no overlap), drag the bottom-right corner (a CSS-drawn L with equal
-  arms; user disliked `_|`) to resize, `[x]` removes, the `// corner_radius` slider (0–40px,
+  asked). Drag modules (no overlap; no resizing since v0.8), `[x]` removes, the `// corner_radius` slider (0–40px,
   live, saved on release) in the library sets every module card's radius
   (`ui.look.radius` → `--mod-radius`), `> done` exits. A drag ends only on mouseup (the hooked
   button never shows in `buttons`/key state, so don't poll it). Drag works behind the icons because Rust installs a low-level mouse hook
@@ -92,45 +91,51 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 
 ## Modules (`src/modules/`)
 
-- Add, remove, move, resize: SIZE ONLY, the shape (aspect ratio) is fixed (user asked; 0.5×–2× of
-  the default, `layout.ts → scaledSize`), and corner radius.
+- Add, remove, move, and one corner radius. **No resizing and ONE height** (user asked in v0.8):
+  every module is `MODULE_ROWS` (8) rows tall at the same 13px font; widths differ and fit the
+  content (no empty space). Measure with the dev build (card height:auto / width:max-content at
+  13px, worst-case values) and pick the smallest width that fits; use fixed gaps plus
+  `margin-top:auto` so slack goes in one place.
   Grid (`layout.ts → gridFor`): cells of ~24px stretched per axis to fill the work area, so
-  every gap is 16px, including module-to-screen-edge (the user wants even corners). Saved as `w`/`h` on the placed module only when not the default.
-  Content scales with the box: module CSS is in em; `host.ts → place` sets font-size to
-  13px × min(w/def.w, h/def.h). Module cards are `.mod-card.glass` (not `.card`: that's the switcher's).
-- **Each module's default size fits its content: no empty space, and the sizes do NOT match
-  each other** (user was firm). Measure with the dev build (card height:auto / width:max-content
-  at 13px) and pick the smallest grid size that fits; use fixed gaps (padding) plus
-  `margin-top:auto` so slack under one cell goes in one place. Layouts saved before v0.7 are
-  converted once (`layout.ts → refit`, `fit: 1` on converted entries): same scale, same
-  nearest corner, stacks kept touching. Changing a default size later needs the same care.
+  every gap is 16px, including module-to-screen-edge (the user wants even corners).
+  Module cards are `.mod-card.glass` (not `.card`: that's the switcher's).
+- **Touching modules merge into one card** (`merge.ts`), in every direction: Z, L, stairs,
+  even an O with a hole. Boxes sharing an edge (not just a corner) group; the group's outline
+  is traced on the cell grid and drawn as one glass shape (clip-path + SVG rim + blurred
+  shadow); members lose their own glass (`.merged`). Each join gets a dotted divider in the
+  gutter with small + joints at its ends. Corner-only (diagonal) contact stays separate.
+- Old layouts convert once (`layout.ts → refit`; `fit` on a placed module: none = v0.6,
+  1 = v0.7, 2 = v0.8): new sizes, same nearest corner, stacks kept touching; `w`/`h` on old
+  entries are ignored. `main.ts` saves the converted layout on load.
 - Adding a module = one file in `list/` default-exporting a `ModuleDef`.
-- Modules (one file each in `list/`, grid size w×h):
-  - wordmark 12×4: `SUBSTRATE:.` + `// v<version>`.
+- Modules (one file each in `list/`, grid size w×h, all h 8):
+  - wordmark 23×8: `// live_wallpaper [v<version>]`, big `SUBSTRATE:.`, a hint foot.
   - date_time 22×8 (id `datetime`; old date + clock merged into it, `layout.ts → migrate`):
     time + [pm] + seconds on the same bottom line as weekday + date, the day as a bar,
     day/week/quarter, utc offset.
-  - weather 15×9: temp left; condition, hi/lo, feels/humidity, wind/rain, sunrise/sunset right;
-    next 3 days spread along the bottom. No graph or hourly columns (user wanted it simple).
-    City lives here (`@city_`).
-  - diagnostics 18×12 (id stays `system` so layouts keep it): cpu, gpu, ram, vram, disk_c,
-    each with an ASCII bar (no graphs: user asked), uptime, free space on C:. Storage reads in TB.
-  - now_playing 20×7: Windows media controls (`nowplaying.rs`, GSMTC) + ./prev ./pause ./next.
+  - weather 16×8: `~ condition` and `@city_` in the head; temp left; hi/lo, feels/humidity,
+    wind/rain, sunrise/sunset right; next 3 days along the bottom. No graph (user wanted simple).
+  - diagnostics 34×8 (id stays `system` so layouts keep it): seven cells in a row: cpu, gpu,
+    ram, vram, disk_c, down, up, each with an ASCII bar (no graphs: user asked); uptime, free
+    space on C: and the link kind in the head. Storage reads in TB. The network module was
+    folded in here in v0.8 (user: "migrate", not a merged double card); down/up bars run
+    against a decaying peak. Net from `metrics.rs → net_totals`, physical adapters only.
+  - now_playing 20×8: Windows media controls (`nowplaying.rs`, GSMTC) + ./prev ./pause ./next.
     Shows the logo of the site (browser tab, from window titles) or app, white, from
     `simple-icons` (`modules/logos.ts`).
-  - calendar 11×13: always 6 weeks, other months' days faint. Major US holidays get a dot
-    (computed per year, Easter included); the user's own dates (`ui.dates`, "MM-DD" → name, e.g.
-    their birthday) get a ring. They live ONLY in the settings file: the repo is public, never
-    put personal dates in code. The foot names the next one: `// christmas_in_8d`.
+  - calendar 16×8: month, year, week and the next marked date on the left; 6-week grid right,
+    other months' days faint. Major US holidays get a dot (computed per year, Easter
+    included); the user's own dates (`ui.dates`, "MM-DD" → name, e.g. their birthday) get a
+    ring. They live ONLY in the settings file: the repo is public, never put personal dates
+    in code.
   - focus_timer 14×8: click-only timer, lengths 1 5 10 15 [30] minutes (user's choice).
-  - network 14×7 (down/up from `metrics.rs → net_totals`, physical adapters only).
-  - Starter layout: wordmark, date_time, weather, diagnostics (`layout.ts → defaultLayout`).
+  - Starter layout: wordmark top left, date_time + weather stacked top right (merged),
+    diagnostics bottom left (`layout.ts → defaultLayout`).
 - **Every progress bar is ASCII** (user asked): `dom.ts → Bar`, `[█ █ █ ▓ ░ ░ ░]`. Full blocks
   for the fill, a shaded cell where it ends, dim light shade for the rest, cells a little apart
   so they read as characters. Blocks are Consolas (Share Tech Mono has none); the bar sizes its
   cell count to its width. Never add a plain CSS fill bar.
-- Module pieces (`modules/dom.ts`): Bar (the ASCII bar), Spark (live SVG graph, network only),
-  duration, clock.
+- Module pieces (`modules/dom.ts`): Bar (the ASCII bar), duration, clock.
   Shared CSS: `.hero` (big value left, details right), `.val`, `.side`, `.foot`.
 - Metrics, weather and now-playing are only fetched while a module needs them and the wallpaper runs.
 - Weather (`src-tauri/src/weather.rs`): Windows location → else IP location (BigDataCloud

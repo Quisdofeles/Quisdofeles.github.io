@@ -4,14 +4,15 @@
 // they fill it exactly. Modules are one gutter apart and a module in a corner is one gutter
 // from both screen edges: every gap on screen is the same GRID.gutter.
 //
-// Each module has a default size; the user can scale it between half and twice that size,
-// keeping its shape (aspect ratio), and its contents scale with it (see host.ts → place).
+// Every module is MODULE_ROWS tall (user asked: one height, widths fit the content) and keeps
+// its one size: no resizing, the same text size everywhere. Modules that touch edge to edge
+// are drawn as one card (see merge.ts).
 import type { PlacedModule } from "../bridge";
 import { findModule } from "./registry";
 
 export const GRID = { unit: 24, gutter: 16 };
-/** Resize limits, as a share of the module's default size. */
-export const SIZE_LIMITS = { min: 0.5, max: 2 };
+/** The one module height, in grid rows. */
+export const MODULE_ROWS = 8;
 
 export interface Rect {
   x: number;
@@ -56,32 +57,10 @@ export function pixelRect(g: Grid, b: Box): Rect {
   };
 }
 
-/** A placed module's box (its saved size, or its default). */
+/** A placed module's box (modules have one size each: their definition's). */
 export function boxOf(m: PlacedModule): Box | null {
   const d = findModule(m.id);
-  return d ? { x: m.x, y: m.y, w: m.w ?? d.w, h: m.h ?? d.h } : null;
-}
-
-/** A module's size at a scale of its default (clamped to SIZE_LIMITS), same shape. */
-export function scaledSize(id: string, scale: number): { w: number; h: number } {
-  const d = findModule(id)!;
-  const s = Math.max(SIZE_LIMITS.min, Math.min(SIZE_LIMITS.max, scale));
-  const r = sizeRange(id);
-  return {
-    w: Math.max(r.minW, Math.min(r.maxW, Math.round(d.w * s))),
-    h: Math.max(r.minH, Math.min(r.maxH, Math.round(d.h * s))),
-  };
-}
-
-/** Allowed width/height range for a module. */
-export function sizeRange(id: string) {
-  const d = findModule(id)!;
-  return {
-    minW: Math.max(2, Math.ceil(d.w * SIZE_LIMITS.min)),
-    maxW: Math.floor(d.w * SIZE_LIMITS.max),
-    minH: Math.max(2, Math.ceil(d.h * SIZE_LIMITS.min)),
-    maxH: Math.floor(d.h * SIZE_LIMITS.max),
-  };
+  return d ? { x: m.x, y: m.y, w: d.w, h: d.h } : null;
 }
 
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -112,7 +91,10 @@ export function nearestFree(g: Grid, layout: PlacedModule[], w: number, h: numbe
   return best;
 }
 
-/** The starting layout (matches the design): wordmark top left, date+time and weather top right, system bottom left. */
+/**
+ * The starting layout (matches the design): wordmark top left, date+time over weather top right
+ * (touching: one card), diagnostics bottom left.
+ */
 export function defaultLayout(g: Grid): PlacedModule[] {
   const want: PlacedModule[] = [
     { id: "wordmark", x: 0, y: 0 },
@@ -120,38 +102,52 @@ export function defaultLayout(g: Grid): PlacedModule[] {
     { id: "weather", x: g.cols - size("weather").w, y: size("datetime").h },
     { id: "system", x: 0, y: g.rows - size("system").h },
   ];
-  return settle(g, want.map((m) => ({ ...m, fit: 1 as const })));
+  return settle(g, want.map((m) => ({ ...m, fit: FIT })));
 }
 
 const size = (id: string) => findModule(id)!;
 
-/** Default sizes before v0.7, when every module card was sized alike, not to its content. */
-const OLD_SIZES: Record<string, { w: number; h: number }> = {
+/** Which sizes a saved layout was made with: 2 = one height, no resizing (v0.8). */
+const FIT = 2 as const;
+/** Default sizes before v0.7 (no `fit`), when every module card was sized alike. */
+const SIZES_V06: Record<string, { w: number; h: number }> = {
   wordmark: { w: 12, h: 4 },
   datetime: { w: 22, h: 7 },
   weather: { w: 22, h: 7 },
   system: { w: 17, h: 11 },
 };
+/** Default sizes in v0.7 (`fit: 1`): each fitted its content, heights differed, resizable. */
+const SIZES_V07: Record<string, { w: number; h: number }> = {
+  wordmark: { w: 12, h: 4 },
+  datetime: { w: 22, h: 8 },
+  weather: { w: 15, h: 9 },
+  system: { w: 18, h: 12 },
+  now_playing: { w: 20, h: 7 },
+  calendar: { w: 11, h: 13 },
+  focus: { w: 14, h: 8 },
+  network: { w: 14, h: 7 },
+};
 
 /**
- * v0.7 sized every module to its content. A layout saved before that is converted once: each
- * module keeps its scale and the corner it's nearest to (a module flush with the right edge
- * stays flush), and modules that were stacked edge to edge stay touching.
+ * Module sizes changed (v0.7: fitted to content; v0.8: one height, no resizing). A layout saved
+ * with older sizes is converted once: each module takes its new size and keeps the corner it's
+ * nearest to (a module flush with the right edge stays flush), and modules that were stacked
+ * edge to edge stay touching (so they still read as one card).
  */
 function refit(g: Grid, layout: PlacedModule[]): PlacedModule[] {
-  if (layout.every((m) => m.fit)) return layout;
+  if (layout.every((m) => m.fit === FIT)) return layout;
   type Item = { m: PlacedModule; old: Box; now: Box; right: boolean; bottom: boolean };
   const items: Item[] = [];
   for (const m of layout) {
     const d = findModule(m.id);
-    if (!d || m.fit) {
+    if (!d || m.fit === FIT) {
       if (d) items.push({ m, old: boxOf(m)!, now: boxOf(m)!, right: false, bottom: false });
       continue;
     }
-    const was = OLD_SIZES[m.id] ?? { w: d.w, h: d.h };
+    const was = (m.fit === 1 ? SIZES_V07 : SIZES_V06)[m.id] ?? { w: d.w, h: d.h };
+    // A module the user had resized keeps its old footprint for working out where it goes.
     const old = { x: m.x, y: m.y, w: m.w ?? was.w, h: m.h ?? was.h };
-    const custom = m.w !== undefined || m.h !== undefined;
-    const { w, h } = custom ? scaledSize(m.id, old.w / was.w) : { w: d.w, h: d.h };
+    const { w, h } = d;
     const right = old.x + old.w / 2 > g.cols / 2;
     const bottom = old.y + old.h / 2 > g.rows / 2;
     const now = { x: right ? old.x + old.w - w : old.x, y: bottom ? old.y + old.h - h : old.y, w, h };
@@ -161,7 +157,7 @@ function refit(g: Grid, layout: PlacedModule[]): PlacedModule[] {
   // Keep stacks touching, working outward from the anchored edge.
   const byY = [...items].sort((a, b) => (a.bottom ? -(a.old.y + a.old.h) : a.old.y) - (b.bottom ? -(b.old.y + b.old.h) : b.old.y));
   for (const it of byY) {
-    if (it.m.fit) continue;
+    if (it.m.fit === FIT) continue;
     for (const o of items) {
       if (o === it || !spans(it.old.x, it.old.w, o.old.x, o.old.w)) continue;
       if (!it.bottom && o.old.y + o.old.h === it.old.y) it.now.y = o.now.y + o.now.h;
@@ -170,19 +166,14 @@ function refit(g: Grid, layout: PlacedModule[]): PlacedModule[] {
   }
   const byX = [...items].sort((a, b) => (a.right ? -(a.old.x + a.old.w) : a.old.x) - (b.right ? -(b.old.x + b.old.w) : b.old.x));
   for (const it of byX) {
-    if (it.m.fit) continue;
+    if (it.m.fit === FIT) continue;
     for (const o of items) {
       if (o === it || !spans(it.old.y, it.old.h, o.old.y, o.old.h)) continue;
       if (!it.right && o.old.x + o.old.w === it.old.x) it.now.x = o.now.x + o.now.w;
       if (it.right && it.old.x + it.old.w === o.old.x) it.now.x = o.now.x - it.now.w;
     }
   }
-  return items.map(({ m, now }) => {
-    const d = findModule(m.id)!;
-    const out: PlacedModule = { id: m.id, x: now.x, y: now.y, fit: 1 };
-    if (now.w !== d.w || now.h !== d.h) Object.assign(out, { w: now.w, h: now.h });
-    return out;
-  });
+  return items.map(({ m, now }) => ({ id: m.id, x: now.x, y: now.y, fit: FIT }));
 }
 
 /** Before v0.6 date and clock were two modules: they became one, "datetime", where the clock was. */
@@ -208,23 +199,11 @@ export function settle(g: Grid, layout: PlacedModule[]): PlacedModule[] {
   const out: PlacedModule[] = [];
   for (const m of refit(g, migrate(layout))) {
     const d = findModule(m.id);
-    if (!d || out.some((o) => o.id === m.id)) continue;
-    // Sizes keep the module's shape (older saves may have a stretched w/h: use its width).
-    let { w, h } = m.w || m.h ? scaledSize(m.id, (m.w ?? d.w) / d.w) : { w: d.w, h: d.h };
-    if (w > g.cols || h > g.rows) ({ w, h } = scaledSize(m.id, Math.min(g.cols / d.w, g.rows / d.h)));
-    const x = Math.max(0, Math.min(g.cols - w, Math.round(m.x)));
-    const y = Math.max(0, Math.min(g.rows - h, Math.round(m.y)));
-    let spot = fits(g, out, { x, y, w, h }) ? { x, y } : nearestFree(g, out, w, h, x, y);
-    if (!spot && (w !== d.w || h !== d.h)) {
-      // No room at the custom size: fall back to the default size.
-      w = d.w;
-      h = d.h;
-      spot = nearestFree(g, out, w, h, x, y);
-    }
-    if (!spot) continue;
-    const placed: PlacedModule = { id: m.id, ...spot, fit: 1 };
-    if (w !== d.w || h !== d.h) Object.assign(placed, { w, h });
-    out.push(placed);
+    if (!d || out.some((o) => o.id === m.id) || d.w > g.cols || d.h > g.rows) continue;
+    const x = Math.max(0, Math.min(g.cols - d.w, Math.round(m.x)));
+    const y = Math.max(0, Math.min(g.rows - d.h, Math.round(m.y)));
+    const spot = fits(g, out, { x, y, w: d.w, h: d.h }) ? { x, y } : nearestFree(g, out, d.w, d.h, x, y);
+    if (spot) out.push({ id: m.id, ...spot, fit: FIT });
   }
   return out;
 }

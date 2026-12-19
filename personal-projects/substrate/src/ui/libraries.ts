@@ -242,7 +242,7 @@ export class ModulesLibrary {
     head.className = "head";
     const title = document.createElement("div");
     title.style.cssText = "display:flex;gap:10px";
-    title.append(term("// modules.library"), term("[drag to move | corner to resize]"));
+    title.append(term("// modules.library"), term("[drag to move | touch to merge]"));
     head.append(title, cmd("> done", () => this.close(), "on"));
     this.shelf.className = "shelf";
     // Corner radius: a slider (live on the cards, saved when let go).

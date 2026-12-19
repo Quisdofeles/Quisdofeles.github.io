@@ -1,11 +1,13 @@
-// Calendar: this month as six weeks, today inverted. Holidays have a dot under the day; the
-// user's own dates (birthday...: settings → ui.dates, never in the code) a ring around it.
-// The foot names the next one.
-//   DEC 2026                     [wk_51]
-//   su mo tu we th fr sa
-//         1  2  3  4  5
-//   ...      [17] ...  24 (25)
-//   // christmas_in_8d
+// Calendar: this month as six weeks, today inverted, beside the big month name (two columns
+// keep it to the one module height). Holidays have a dot under the day; the user's own dates
+// (birthday...: settings → ui.dates, never in the code) a ring around it. The left column ends
+// with the next one.
+//   DEC              su mo tu we th fr sa
+//   2026 [wk_51]           1  2  3  4  5
+//                     6  7  8  9 10 11 12
+//                    ...  [17] ...
+//   // christmas_eve   ...      24 25 ...
+//   in_7d             ...
 import { setTerm, term } from "../../ui/term";
 import { el, everyTick, setText } from "../dom";
 import type { ModuleDef } from "../types";
@@ -66,18 +68,20 @@ const calendar: ModuleDef = {
   id: "calendar",
   name: "calendar",
   order: 60,
-  w: 11,
-  h: 13,
+  w: 16,
+  h: 8,
   card: true,
   mount(host) {
     host.classList.add("mod-calendar");
     const month = el("span", "display month");
     const year = term("");
-    const title = el("div", "val");
-    title.append(month, year);
     const week = term("");
-    const head = el("div", "row cal-head");
-    head.append(title, week);
+    const sub = el("div", "row cal-sub");
+    sub.append(year, week);
+    const next = term("", "next", "div");
+    const when = term("", "when", "div");
+    const side = el("div", "cal-side");
+    side.append(month, sub, next, when);
 
     const grid = el("div", "cal-grid");
     for (const d of DAYS) grid.append(term(d, "dow"));
@@ -86,8 +90,7 @@ const calendar: ModuleDef = {
       grid.append(c);
       return c;
     });
-    const next = term("", "foot");
-    host.append(head, grid, next);
+    host.append(side, grid);
 
     let mine: Record<string, string> = {};
     /** What's on a date: the user's own date first, then a holiday. */
@@ -130,14 +133,17 @@ const calendar: ModuleDef = {
       setTerm(week, `[wk_${wk}]`);
       // The next date worth knowing about (today counts), up to a year ahead.
       const start = new Date(y, m, now.getDate());
-      let line = "";
-      for (let i = 0; i <= 366 && !line; i++) {
+      let name = "";
+      let soon = "";
+      for (let i = 0; i <= 366 && !name; i++) {
         const d = new Date(start.getTime() + i * DAY_MS + DAY_MS / 2); // midday: DST-proof
         const ev = eventOn(d);
         if (!ev) continue;
-        line = i === 0 ? `// today: ${ev.name}` : i === 1 ? `// ${ev.name}_tomorrow` : `// ${ev.name}_in_${i}d`;
+        name = `// ${ev.name}`;
+        soon = i === 0 ? "[today]" : i === 1 ? "tomorrow" : `in_${i}d`;
       }
-      setTerm(next, line);
+      setTerm(next, name);
+      setTerm(when, soon);
     };
     const stop = everyTick(render);
     return {

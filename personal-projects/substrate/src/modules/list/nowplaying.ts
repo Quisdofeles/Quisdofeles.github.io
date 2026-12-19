@@ -17,7 +17,7 @@ const nowplaying: ModuleDef = {
   name: "now_playing",
   order: 30,
   w: 20,
-  h: 7,
+  h: 8,
   card: true,
   needs: { nowPlaying: true },
   mount(host) {

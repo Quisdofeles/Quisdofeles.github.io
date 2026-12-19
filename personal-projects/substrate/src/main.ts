@@ -273,6 +273,7 @@ class Wall {
   }
   private applyLook() {
     document.documentElement.style.setProperty("--mod-radius", `${this.moduleRadius()}px`);
+    for (const a of this.areas ?? []) a.modules.merge(); // merged cards round their corners too
   }
 
   private applyRing() {
@@ -313,7 +314,7 @@ class Wall {
     const saved = this.config.modules[key];
     const placed = modules.setLayout(saved ?? defaultLayout(gridFor(rect.width, rect.height)));
     // An older save converted on load (see layout.ts → refit): keep the converted one.
-    if (saved && saved.some((m) => !m.fit)) {
+    if (saved && saved.some((m) => m.fit !== 2)) {
       this.config.modules[key] = structuredClone(placed);
       void api.saveUi("modules", key, placed);
     }
