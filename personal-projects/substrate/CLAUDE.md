@@ -61,10 +61,10 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   it (no hover reveal, no ./media button: the user removed both). Press again to close
   everything; closing the carousel hides the card too. NOT middle-click: the user's middle
   button often never reached raw input, so they chose the side buttons in v0.6.
-- Control card (`src/ui/pill.ts`), bottom centre. Two labelled rows, labels a step dimmer than
-  the commands: `// configure  ./effects ./modules` and `// display  [fill] fit stretch`
-  (fit of the current media; row hidden with no media). Hidden while the effects library, the mixer or module edit mode is open (the
-  library takes the bottom; panels must never overlap). No transition button (parked).
+- Control card (`src/ui/pill.ts`), bottom centre. One labelled row, the label a step dimmer than
+  the commands: `// configure  ./effects ./transitions ./modules`. Fit moved to each wallpaper's
+  ./settings in v0.10 (user asked). Hidden while a library, the mixer, the transition editor,
+  the carousel's settings panel or module edit mode is open (panels must never overlap).
 - A side-button press reaches the page as a `substrate:summon` event from Rust (never posted:
   Chromium would navigate back/forward; the page also preventDefaults buttons 3/4), plus the
   DOM mousedown when the page gets it directly; `main.ts → summon` takes one press once.
@@ -72,8 +72,17 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   a fullscreen app on the other monitor. Forwarded button state uses GetAsyncKeyState (the
   input thread's own key state is stale).
 - Media switcher (coverflow): behaviour unchanged since v0.3; only restyled. Under the centre
-  card: `./delete` → `> confirm_delete` / `./keep` (file goes to the Recycle Bin,
-  `media.rs → delete_media`). Thumbnails are 1280px wide (cache key suffix `-hd`).
+  card: `./settings ./delete`; `./delete` → `> confirm_delete` / `./keep` (file goes to the
+  Recycle Bin, `media.rs → delete_media`). Thumbnails are 1280px wide (cache key suffix `-hd`).
+- `./settings` (`ui/wallpaper_settings.ts`): a glass panel under the centre card; the carousel
+  lifts to fit it. Tabs `[wallpaper]` (effect, entrance, exit, connect sequence|overlap with a
+  <- N% -> stepper, fit) and `presentation` (folder card: only this tab; item in a folder: both).
+  All chips, click-only; saves at once.
+- Presentations: a folder in the media folder (one level; ids "folder/file", `media.rs → safe_rel`).
+  Folder card = its first 3 thumbs stacked; click (centred) starts it, `./open` browses, `<- back`.
+  The clock is in Rust (`presentation.rs`): it writes the next item to `ui.monitors.all.media`,
+  so monitors stay in sync (user asked); it stops only while EVERY wallpaper is paused
+  (`AppState.all_paused`). videoToEnd: the page reports a video's loop (VideoSource onEnd).
 - Module edit mode: the wallpaper dims (`.edit-dim`); the grid snaps but is NOT drawn (user
   asked). Drag modules (no overlap; no resizing since v0.8), `[x]` removes, the `// corner_radius` slider (0–40px,
   live, saved on release) in the library sets every module card's radius
@@ -84,7 +93,11 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 
 ## What's shared and what's per monitor
 
-- Shared by all monitors: media, fit, effect preset (`ui.monitors.all`).
+- Shared by all monitors: the media and the running presentation (`ui.monitors.all`).
+- Per wallpaper (media id): effect preset, entrance, exit, connect, overlap
+  (`ui.wallpapers[id]`, v0.10: user wanted the effect picked per wallpaper; the old shared effect
+  was copied to every wallpaper once, flag `wallpaperEffects`), fit (`ui.fit[id]`).
+- Per presentation (folder): `ui.presentations[folder]` {transition, interval s, order, videoToEnd}.
 - Per monitor: module layout (`ui.modules[<monitor key>]`, never `span:` keys).
 - Stretch fit spans one window across all monitors; the effect is then one image.
 
@@ -101,6 +114,24 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - Starter presets (`src/effects/presets.ts`) are copied in once (`ui.flags.presetsSeeded`),
   then they're ordinary user presets.
 - The mixer edits a draft live on the wallpaper; nothing is saved until `> save`.
+- `./effects` only makes and edits presets (click = pick, not apply); wallpapers choose theirs
+  in ./settings. Editing a preset changes every wallpaper using it (user's model).
+
+## Transitions (`src/render/transitions/`)
+
+- Every switch plays the OLD wallpaper's exit and the NEW one's entrance; the old one's connect
+  decides sequence (through black, user's choice) or overlap. Nothing set = a 400ms crossfade.
+  Inside a presentation with its own transition, that one plays both ways.
+- A preset (`ui.transitions`, auto-named `transition_NN`) is a list of layers in time order;
+  each has start (with_previous | after_previous: user left it to me), duration, easing,
+  params, and optional `animate` (moves a wallpaper effect setting from a value to its own).
+  Written as an entrance; an exit plays it backwards. Kinds: reveal (black → shown) and resolve
+  (changes the look; a preset with no reveal at 0 gets a short auto fade from black).
+- ascii_ramp: animates the wallpaper's own ASCII cell size if it has one, else runs its own
+  ASCII pass and fades to the image (user's choice).
+- Adding a transition = one file in `fx/` (`lib.ts → shaderFx`). Starters (user's list, ONLY
+  these): ascii_ramp, glitch_slice, noise_dissolve, scan_wipe, crossfade, hard_cut, seeded once
+  (`flags.transitionsSeeded`). `./transitions` + editor mirror ./effects + mixer (editor in front).
 
 ## Modules (`src/modules/`)
 
@@ -157,7 +188,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 
 ## Not built yet (parked)
 
-Transitions UI (the crossfade still runs on media switches), modules beyond the starters.
+Modules beyond the starters.
 
 ## Working on it
 

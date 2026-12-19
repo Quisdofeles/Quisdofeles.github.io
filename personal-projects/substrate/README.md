@@ -4,9 +4,11 @@ A live wallpaper for Windows, built with Tauri 2. It sits behind the desktop ico
 
 ## Using it
 
-- Press a side mouse button (back or forward) over the wallpaper: the media carousel opens, with the control card under it. **// configure** has **./effects ./modules**; **// display** sets the current media to **fill**, **fit** or **stretch** (stretch spans all monitors). Press it again to close.
-- In the carousel: Scroll or click side cards to browse, click the centre card to apply. **./delete** under it sends that file to the Recycle Bin (asks once). **+ add_media** copies files into `%USERPROFILE%\Substrate`.
-- **./effects** opens the effect library: click a preset to apply it to every monitor. **+ new** / **./edit** open the mixer: the wallpaper comes in front of your apps so you can type, and every change shows live. A preset is a stack of layers (ascii, pixelate, led_matrix, dither, scanlines_crt, grain, bloom_glow, chromatic_aberration, color, vignette), each with opacity and a blend mode.
+- Press a side mouse button (back or forward) over the wallpaper: the media carousel opens, with the control card under it (**// configure ./effects ./transitions ./modules**). Press it again to close.
+- In the carousel: Scroll or click side cards to browse, click the centre card to apply. **./settings** under it opens that wallpaper's own settings: its effect, its entrance and exit transitions, how they connect (**sequence** through black, or **overlap** by a percentage) and its fit (**fill**, **fit**, **stretch**: stretch spans all monitors). **./delete** sends the file to the Recycle Bin (asks once). **+ add_media** copies files into `%USERPROFILE%\Substrate`.
+- **Presentations**: a folder inside `%USERPROFILE%\Substrate` shows up as a stacked card. Click it to start it (every monitor shows the same item and switches together), or **./open** it to browse its items. Its **./settings** tab picks the transition between items (or each wallpaper's own), the cycle time (30s, 1m, 5m, 15m, 1h, or the <- -> steppers), in order or shuffle, and whether videos play to their end. Cycling stops while the wallpaper is paused.
+- **./effects** is where effect presets are made and edited: pick a card, then **./edit** (the mixer), **./duplicate** or **./delete**; **+ new**. The mixer brings the wallpaper in front of your apps so you can type, and every change shows live. A preset is a stack of layers (ascii, pixelate, led_matrix, dither, scanlines_crt, grain, bloom_glow, chromatic_aberration, color, vignette), each with opacity and a blend mode. Editing a preset changes every wallpaper that uses it.
+- **./transitions** is the same for transition presets: **./preview** plays one on the wallpaper (exit, then entrance), and the editor sets each layer's start (with or after the previous one), duration, easing and settings, and can move the wallpaper's own effect settings over time. A preset is written as an entrance; as an exit it plays backwards. Starters: ascii_ramp, glitch_slice, noise_dissolve, scan_wipe, crossfade, hard_cut.
 - **./modules** dims the wallpaper and shows the module library on that monitor: add or remove modules (wordmark, date_time, weather, diagnostics (with network), now_playing, calendar with holidays, focus_timer), drag them where you like, and set the cards' corner radius with a slider. Every module is a small card of the same height; modules that touch merge into one card (any shape: L, Z, even a ring) with dividers between them. The library row scrolls with the wheel or its <- -> arrows. Each monitor keeps its own layout.
 - **Ctrl+Alt+Space** brings the wallpaper in front of all windows; press it again to send it back.
 - Weather uses Windows location (or an approximate IP location if that's off) and Open-Meteo. CPU temperature asks for admin once (PawnIO driver + a silent helper task).
@@ -16,17 +18,18 @@ A live wallpaper for Windows, built with Tauri 2. It sits behind the desktop ico
 
 | Where | What |
 | --- | --- |
-| `src/main.ts` | One wallpaper window: pill, panels, mixer, modules, the shared setup, Stretch spanning. |
+| `src/main.ts` | One wallpaper window: pill, panels, mixer, modules, per-wallpaper settings, presentations, Stretch spanning. |
 | `src/render/` | WebGL2 pipeline: source → fit → effect passes → transition → screen (`compositor.ts`). |
 | `src/render/sources/` | Image, video, shader (Shadertoy-style `mainImage`) and scene (JS module) sources. |
 | `src/render/effects/` | Effect layers (one file per effect in `fx/`), the layer stack and blend pass. Presets in `src/effects/`. |
-| `src/render/transitions/` | Transitions (parked; media switches crossfade). |
-| `src/ui/` | Design system (styles.css, term.ts), pill, libraries, mixer, media carousel. |
+| `src/render/transitions/` | Transitions (one file per transition in `fx/`), the preset player and effect-setting animation. Presets in `src/transitions/`. |
+| `src/ui/` | Design system (styles.css, term.ts), pill, libraries, mixer, transition editor, media carousel and its settings panel, pointer. |
 | `src/modules/` | Modules (one file each in `list/`), the grid, drag and edit mode. |
 | `src-tauri/src/desktop.rs` | Win32 code: the desktop layer behind the icons, monitors and work areas, fullscreen detection, front mode. |
 | `src-tauri/src/wallpaper.rs` | Keeps the wallpaper windows attached through monitor, taskbar and Explorer changes. Handles auto-pause. |
-| `src-tauri/src/input.rs` | Forwards mouse input from the bare desktop to the wallpaper. |
-| `src-tauri/src/media.rs` | Media folder, thumbnails, the `media://` file server (with CORS, for WebGL). |
+| `src-tauri/src/input.rs` | Tracks the mouse with Raw Input and sends it to the page as events when it's over bare desktop (not over icons or windows). |
+| `src-tauri/src/media.rs` | Media folder (and its presentation folders), thumbnails, the `media://` file server (with CORS, for WebGL). |
+| `src-tauri/src/presentation.rs` | The presentation clock: moves every monitor to the next item together. |
 | `src-tauri/src/metrics.rs`, `sensors.rs` | Widget numbers: CPU, RAM, NVIDIA GPU via NVML, CPU temperature via PawnIO. |
 | `src-tauri/src/weather.rs` | Weather (and the city) for the weather module. |
 | `src-tauri/src/lib.rs` | Tray menu, settings, hotkey, start with Windows. |
