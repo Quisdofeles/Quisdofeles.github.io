@@ -22,7 +22,8 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   `hi:38° | lo:27°`, `// system.monitor [live]`.
 - **Commands.** Buttons read like commands: `./effects`; the active/open one reads `> effects`.
   Option chips show the chosen one in brackets: `[classic]`. Toggles: `[x] invert` / `[ ] invert`.
-  Every command button underlines on hover, app-wide (`.cmd.hov` in styles.css; user asked).
+  Every command button shows a dim rimmed box on hover, app-wide (`.cmd.hov::after` in
+  styles.css; v0.11.1 user asked: like the chosen-option box `.ws-pin`, replacing the underline).
 - **Thuast digits slant up to 0.22em past their width** (measured), and are proportional ("1"
   is narrow): every `.module .display` has 0.22em right padding (not when nothing follows it),
   and a card must fit its WIDEST value, not today's: date_time fits 12:33 and MAR 23, weather
@@ -71,13 +72,20 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   No pointer move is posted with it. Raw input stays registered while paused, so it works with
   a fullscreen app on the other monitor. Forwarded button state uses GetAsyncKeyState (the
   input thread's own key state is stale).
-- Media switcher (coverflow): behaviour unchanged since v0.3; only restyled. Under the centre
+- Media switcher (coverflow): an endless ring both ways (v0.11.1, user asked; each card shown
+  once at its nearest place round the ring, a card wrapping round jumps instead of sliding).
+  The centred card IS the choice: leaving any way (click off, side button, Esc, click the
+  centre card) applies it (`switcher.ts → applyShown`; `close(false)` leaves without).
+  The caption's 3rd line shows its picks: `fx:bloom | in:quick_fade | out:ascii_ramp`. Under the centre
   card: `./settings ./delete`; `./delete` → `> confirm_delete` / `./keep` (file goes to the
   Recycle Bin, `media.rs → delete_media`). After `+ add_media` the carousel centres the new file with its ./settings open and a `> new_media` note (user asked). Thumbnails are 1280px wide (cache key suffix `-hd`).
 - `./settings` (`ui/wallpaper_settings.ts`): a glass panel under the centre card; the carousel
   lifts to fit it. Tabs `[wallpaper]` (effect, entrance, exit, connect sequence|overlap with a
   <- N% -> stepper, fit, and for videos `// loop [x] blend <- 1.00s ->`) and `presentation` (folder card: only this tab; item in a folder: both).
-  All chips, click-only; saves at once.
+  All chips, click-only; saves at once. The panel NEVER grows (user asked): preset rows (effect,
+  entrance, exit, transition) pin the choice in a rimmed box (`.ws-pin`) and put the rest on
+  one sideways-scrolling line (wheel, <- -> when they don't fit, faded edges); no row wraps.
+  Video loop blend sits on the fit line.
 - Presentations: a folder in the media folder (one level; ids "folder/file", `media.rs → safe_rel`).
   Folder card = its first 3 thumbs stacked; click (centred) starts it, `./open` browses, `<- back`.
   Built in the app (user asked): `./add_to` under a top-level wallpaper → a row of folders +
@@ -138,6 +146,9 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   then they're ordinary user presets. Motion starters breathing, flicker, shimmer, signal:
   `flags.motionPresetsSeeded`.
 - The mixer edits a draft live on the wallpaper; nothing is saved until `> save`.
+- The effects and transitions libraries match (user asked): same 184px cards and gaps, same
+  scroll cue, a dim hint line at the bottom of both. A card's rim is drawn by ::after above
+  the preview (a canvas hid the picked card's rim before).
 - `./effects` only makes and edits presets (click = pick, not apply); wallpapers choose theirs
   in ./settings. Editing a preset changes every wallpaper using it (user's model).
 

@@ -1,7 +1,11 @@
 // The media switcher: a 3D coverflow carousel of smoky glass cards, floating over the viewport.
 // The media keeps playing full size underneath; the backdrop blur exists only while open.
 //
-// Scroll or click a side card to spin. Click the centre card to apply. Click empty space to close.
+// Scroll or click a side card to spin; the ring is endless both ways (v0.11.1, user asked): the
+// last card leads back to the first, each card shown once, at its nearest place round the ring.
+// The centred card IS the choice (user asked): leaving the carousel any way (click off, side
+// button, Esc, or clicking the centre card) makes it the wallpaper. The + add_media card
+// changes nothing.
 // A folder is a presentation: its card shows a few of its items stacked; clicking it (centred)
 // starts the presentation, ./open browses its items (<- back returns). Picking an item inside
 // starts the presentation from that item.
@@ -16,7 +20,11 @@ import { api, fileUrl, mediaUrl, type MediaItem } from "../bridge";
 import { makeThumb, subtitle } from "../media/library";
 import type { Rect } from "../modules/layout";
 import { cmd, setTerm, term, termHtml } from "./term";
-import { WallpaperSettingsPanel, type SettingsHost } from "./wallpaper_settings";
+import { DEFAULT_CYCLE, WallpaperSettingsPanel, cycleLabel, type SettingsHost } from "./wallpaper_settings";
+
+/** Below the centre card: the caption (3 lines), then the actions, then a panel (settings, add_to). */
+const ACTIONS_Y = 84;
+const PANEL_Y = 126;
 
 export interface SwitcherHost {
   /** Area to cover (CSS px, relative to the overlay root). */
@@ -61,6 +69,15 @@ export class Switcher {
   /** The ./add_to panel and the item it's for. */
   private addTo: { el: HTMLElement; id: string; added: Set<string> } | null = null;
   private renaming = false;
+  /** Each card's last place round the ring (a jump of more than one = it wrapped round). */
+  private places: number[] = [];
+  /** Last spin direction: a card exactly opposite the centre comes in from that side. */
+  private dir = 1;
+  /** The choice was already applied (a centre-card click), so closing doesn't apply it again. */
+  private applied = false;
+  private onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && !this.renaming) this.close();
+  };
 
   constructor(private root: HTMLElement, private host: SwitcherHost) {}
 
@@ -84,6 +101,7 @@ export class Switcher {
 
     el.querySelector(".backdrop")!.addEventListener("click", () => this.close());
     el.addEventListener("wheel", (e) => this.onWheel(e), { passive: true });
+    window.addEventListener("keydown", this.onKey);
 
     await this.load(this.host.currentId ?? null);
   }
@@ -107,6 +125,7 @@ export class Switcher {
   private build() {
     this.rail.innerHTML = "";
     this.cards = [];
+    this.places = [];
     const { w, h } = this.sizes();
     // New media is added at the top level only.
     const all: (MediaItem | typeof ADD)[] = [...this.items, ADD];
@@ -122,24 +141,19 @@ export class Switcher {
       card.addEventListener("click", (e) => {
         e.stopPropagation();
         if (i !== this.index) {
+          this.dir = this.place(i) > 0 ? 1 : -1;
           this.index = i;
           this.layout();
         } else if (item === ADD) {
           void this.add();
-        } else if (item.kind === "folder") {
-          this.host.applyFolder(item.name);
-          this.close();
-        } else {
-          this.host.apply(item);
-          this.close();
-        }
+        } else this.close(); // closing applies the centred card
       });
       this.rail.append(card);
       this.cards.push(card);
     });
     this.caption.style.top = `calc(50% + ${h / 2 - 6}px)`;
-    this.actions.style.top = `calc(50% + ${h / 2 + 62}px)`;
-    if (this.settings) this.settings.el.style.top = `calc(50% + ${h / 2 + 104}px)`;
+    this.actions.style.top = `calc(50% + ${h / 2 + ACTIONS_Y}px)`;
+    if (this.settings) this.settings.el.style.top = `calc(50% + ${h / 2 + PANEL_Y}px)`;
     this.layout();
   }
 
@@ -192,10 +206,26 @@ export class Switcher {
   }
 
   /** Position every card: centre big and flat, sides tilted away and shrinking. */
+  /** A card's place round the ring relative to the centre: -n/2 .. n/2, nearest way round. */
+  private place(i: number) {
+    const n = this.cards.length;
+    let o = (((i - this.index) % n) + n) % n;
+    if (o > n / 2 || (o === n / 2 && this.dir < 0)) o -= n;
+    return o;
+  }
+
   private layout() {
     const { spacing, w } = this.sizes();
     this.cards.forEach((card, i) => {
-      const o = i - this.index;
+      const o = this.place(i);
+      // Wrapped round the back of the ring: jump there instead of sliding across the screen.
+      const before = this.places[i];
+      const jump = before !== undefined && Math.abs(o - before) > 1;
+      this.places[i] = o;
+      if (jump) {
+        card.style.transition = "none";
+        requestAnimationFrame(() => requestAnimationFrame(() => (card.style.transition = "")));
+      }
       const a = Math.abs(o);
       const s = Math.sign(o);
       const x = o === 0 ? 0 : s * (w * 0.6 + (a - 1) * spacing);
@@ -251,12 +281,30 @@ export class Switcher {
       this.actions.style.display = "none";
       return;
     }
-    this.caption.innerHTML = `<div class="name t"></div><div class="sub t"></div>`;
+    this.caption.innerHTML = `<div class="name t"></div><div class="sub t"></div><div class="picks t"></div>`;
     const folder = item.kind === "folder";
     const running = folder && this.host.presentation === item.name ? " | [running]" : "";
     setTerm(this.caption.querySelector<HTMLElement>(".name")!, `> ${this.browsing ? `${this.browsing}/` : ""}${item.name}${folder ? "/" : ""}`);
     setTerm(this.caption.querySelector<HTMLElement>(".sub")!, subtitle(item) + running);
+    this.updatePicks();
     this.renderActions(item);
+  }
+
+  /** The caption's third line: what this wallpaper (or presentation) is set to, at a glance. */
+  updatePicks() {
+    const item = this.items[this.index];
+    const line = this.caption.querySelector<HTMLElement>(".picks");
+    if (!item || !line) return;
+    const s = this.host.settings;
+    const name = (list: { id: string; name: string }[], id: string | undefined, none: string) => list.find((x) => x.id === id)?.name ?? none;
+    if (item.kind === "folder") {
+      const p = s.presentation(item.name);
+      setTerm(line, `transition:${name(s.transitions(), p.transition, "own")} | cycle:${cycleLabel(p.interval ?? DEFAULT_CYCLE)} | ${p.order ?? "in_order"}`);
+    } else {
+      const w = s.get(item.id);
+      const t = s.transitions();
+      setTerm(line, `fx:${name(s.effects(), w.effect, "none")} | in:${name(t, w.entrance, "quick_fade")} | out:${name(t, w.exit, "quick_fade")}`);
+    }
   }
 
   private renderActions(item: MediaItem) {
@@ -320,7 +368,7 @@ export class Switcher {
     this.addTo = { el, id: item.id, added: new Set(has.map((m) => m.name)) };
     this.el.append(el);
     const { h } = this.sizes();
-    el.style.top = `calc(50% + ${h / 2 + 104}px)`;
+    el.style.top = `calc(50% + ${h / 2 + PANEL_Y}px)`;
     this.renderAddTo(item);
     this.host.settingsShown(true);
   }
@@ -440,7 +488,7 @@ export class Switcher {
       this.host.settingsShown(false);
     } else {
       this.host.settingsShown(true);
-      this.settings = new WallpaperSettingsPanel(this.host.settings, () => {
+      this.settings = new WallpaperSettingsPanel(this.host.settings, () => this.updatePicks(), () => {
         this.toggleSettings();
         const item = this.items[this.index];
         if (item) this.renderActions(item);
@@ -448,7 +496,7 @@ export class Switcher {
       this.el.append(this.settings.el);
       this.settings.show(this.items[this.index] ?? null);
       const { h } = this.sizes();
-      this.settings.el.style.top = `calc(50% + ${h / 2 + 104}px)`;
+      this.settings.el.style.top = `calc(50% + ${h / 2 + PANEL_Y}px)`;
     }
     this.fitLift();
   }
@@ -487,11 +535,11 @@ export class Switcher {
     if (now - this.lastWheel < 120) return;
     this.lastWheel = now;
     const dir = (e.deltaY || e.deltaX) > 0 ? 1 : -1;
-    const next = Math.min(this.cards.length - 1, Math.max(0, this.index + dir));
-    if (next !== this.index) {
-      this.index = next;
-      this.layout();
-    }
+    const n = this.cards.length;
+    if (n < 2) return;
+    this.dir = dir;
+    this.index = (this.index + dir + n) % n;
+    this.layout();
   }
 
   private async add() {
@@ -512,9 +560,23 @@ export class Switcher {
     }
   }
 
-  close() {
+  /** The centred card becomes the wallpaper (or starts its presentation), if it isn't already. */
+  private applyShown() {
+    if (this.applied) return;
+    this.applied = true;
+    const item = this.items[this.index];
+    if (!item) return; // the + add_media card
+    if (item.kind === "folder") {
+      if (this.host.presentation !== item.name) this.host.applyFolder(item.name);
+    } else if (item.id !== this.host.currentId) this.host.apply(item);
+  }
+
+  /** Leave the carousel. `apply` false: leave without changing the wallpaper. */
+  close(apply = true) {
     if (this.closed) return;
+    if (apply) this.applyShown();
     this.closed = true;
+    window.removeEventListener("keydown", this.onKey);
     this.preview?.pause();
     this.endRename();
     this.el.remove(); // removes the backdrop blur too: zero cost when closed

@@ -127,7 +127,8 @@ export class EffectsLibrary {
     this.shelf.className = "shelf";
     const foot = document.createElement("div");
     foot.className = "lib-row";
-    foot.append(scrollable(this.shelf));
+    // Same bottom line as the transitions library: the panels match (user asked).
+    foot.append(term("// a preset is a stack of layers; each wallpaper picks one in its ./settings", "lib-label"), scrollable(this.shelf));
     this.panel.append(head, this.shelf, foot);
     root.append(this.catcher, this.panel);
     this.render();

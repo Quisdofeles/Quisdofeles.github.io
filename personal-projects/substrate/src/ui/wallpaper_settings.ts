@@ -1,24 +1,26 @@
 // Settings for the carousel's centre card: a glass panel under it (./settings). Two tabs:
 //
 //   [wallpaper]      one wallpaper's own settings
-//     // effect    [none] ascii_fine led_matrix ...
-//     // entrance  [quick_fade] ascii_ramp glitch_slice ...
-//     // exit      [quick_fade] ...
+//     // effect    |bloom|  none ascii matrix crt ...   <- ->
+//     // entrance  |quick_fade|  ascii_ramp glitch_slice ...   <- ->
+//     // exit      |quick_fade|  ...
 //     // connect   [sequence] overlap   <- 50% ->
-//     // fit       [fill] fit stretch
-//     // loop      [x] blend  <- 1.0s ->       (videos only: crossfade the end into the start)
+//     // fit       [fill] fit stretch   // loop [x] blend <- 1.00s ->   (loop: videos only)
 //
 //   [presentation]   a folder's settings (a folder card, or an item inside one)
-//     // transition  [own] ascii_ramp ...       (own = each wallpaper's own transitions)
+//     // transition  |own|  ascii_ramp ...       (own = each wallpaper's own transitions)
 //     // cycle       [30s] 1m 5m 15m 1h   <- 5m ->
 //     // order       [in_order] shuffle
 //     // videos      [x] play_to_end
 //
 // A folder card has only the presentation tab, a top-level file only the wallpaper tab.
 // Every row is click-only. Changes save at once (and show at once when it's on screen).
+// The panel never grows with the number of presets (user asked, v0.11.1): a preset row shows
+// the chosen one pinned in a rimmed box, and the others on ONE line that scrolls sideways
+// (wheel, or <- ->, shown only when they don't fit; faded edges). Rows never wrap.
 // Editing a preset (./effects, ./transitions) changes every wallpaper using it.
 import { CYCLE_PRESETS, type FitMode, type MediaItem, type PresentationSettings, type WallpaperSettings } from "../bridge";
-import { cmd, term } from "./term";
+import { cmd, setTerm, term } from "./term";
 
 export interface SettingsHost {
   effects(): { id: string; name: string }[];
@@ -66,7 +68,15 @@ export class WallpaperSettingsPanel {
   private freshCount = 0;
   private note = document.createElement("div");
 
-  constructor(private host: SettingsHost, onClose: () => void) {
+  private host: SettingsHost;
+
+  /** `onChanged`: a setting was saved (the carousel caption shows them). */
+  constructor(host: SettingsHost, onChanged: () => void, onClose: () => void) {
+    this.host = {
+      ...host,
+      set: (media, patch) => (host.set(media, patch), onChanged()),
+      setPresentation: (folder, patch) => (host.setPresentation(folder, patch), onChanged()),
+    };
     this.el.className = "ws-panel glass";
     for (const t of ["mousedown", "click", "wheel"] as const) this.el.addEventListener(t, (e) => e.stopPropagation());
     const head = document.createElement("div");
@@ -121,10 +131,10 @@ export class WallpaperSettingsPanel {
 
   private wallpaperRows(id: string) {
     const s = this.host.get(id);
-    this.row("// effect", [{ id: "", name: "none" }, ...this.host.effects()], s.effect ?? "", (v) => this.host.set(id, { effect: v }));
+    this.pickRow("// effect", [{ id: "", name: "none" }, ...this.host.effects()], s.effect ?? "", (v) => this.host.set(id, { effect: v }));
     const ts = [{ id: "", name: "quick_fade" }, ...this.host.transitions()];
-    this.row("// entrance", ts, s.entrance ?? "", (v) => this.host.set(id, { entrance: v }));
-    this.row("// exit", ts, s.exit ?? "", (v) => this.host.set(id, { exit: v }));
+    this.pickRow("// entrance", ts, s.entrance ?? "", (v) => this.host.set(id, { entrance: v }));
+    this.pickRow("// exit", ts, s.exit ?? "", (v) => this.host.set(id, { exit: v }));
     const connect = s.connect ?? "sequence";
     const conn = this.row("// connect", [{ id: "sequence", name: "sequence" }, { id: "overlap", name: "overlap" }], connect, (v) =>
       this.host.set(id, { connect: v as WallpaperSettings["connect"] }),
@@ -138,12 +148,14 @@ export class WallpaperSettingsPanel {
       };
       conn.append(cmd("<-", () => step(-OVERLAP_STEP)), term(`${Math.round(now * 100)}%`, "ws-val"), cmd("->", () => step(OVERLAP_STEP)));
     }
-    this.row("// fit", FITS.map((f) => ({ id: f, name: f })), this.host.fit(id), (v) => this.host.setFit(id, v as FitMode));
+    const fit = this.row("// fit", FITS.map((f) => ({ id: f, name: f })), this.host.fit(id), (v) => this.host.setFit(id, v as FitMode));
     if (this.item?.kind === "video") {
-      // Loop blend: crossfade the video's last moment into its first (imperfect loops).
+      // Loop blend: crossfade the video's last moment into its first (imperfect loops). On the
+      // fit line, so a video's panel is no taller than an image's.
       const b = { on: false, length: DEFAULT_LOOP_BLEND, ...s.loopBlend };
-      const loop = this.row("// loop", [], "", () => {});
+      const loop = fit;
       loop.append(
+        term("// loop", "ws-sub"),
         cmd(`${b.on ? "[x]" : "[ ]"} blend`, () => {
           this.host.set(id, { loopBlend: { ...b, on: !b.on } });
           this.render();
@@ -162,7 +174,7 @@ export class WallpaperSettingsPanel {
   private presentationRows(folder: string) {
     const p = this.host.presentation(folder);
     const set = (patch: Partial<PresentationSettings>) => this.host.setPresentation(folder, patch);
-    this.row("// transition", [{ id: "", name: "own" }, ...this.host.transitions()], p.transition ?? "", (v) => set({ transition: v }));
+    this.pickRow("// transition", [{ id: "", name: "own" }, ...this.host.transitions()], p.transition ?? "", (v) => set({ transition: v }));
     const secs = p.interval ?? DEFAULT_CYCLE;
     const cycle = this.row(
       "// cycle",
@@ -187,6 +199,57 @@ export class WallpaperSettingsPanel {
         this.render();
       }, on ? "on" : ""),
     );
+  }
+
+  /**
+   * A preset row: the chosen one pinned in a rimmed box, the rest on one line that scrolls
+   * sideways. An unknown value (a deleted preset) pins the first choice.
+   */
+  private pickRow(label: string, choices: Choice[], value: string, pick: (id: string) => void) {
+    const r = document.createElement("div");
+    r.className = "ws-row";
+    const known = choices.find((c) => c.id === value) ?? choices[0];
+    const pin = document.createElement("span");
+    pin.className = "ws-pin t";
+    setTerm(pin, known?.name ?? "-");
+    pin.title = known?.name ?? "";
+    const strip = document.createElement("div");
+    strip.className = "ws-strip";
+    for (const c of choices) {
+      if (c === known) continue;
+      strip.append(
+        cmd(c.name, () => {
+          pick(c.id);
+          this.render();
+        }),
+      );
+    }
+    const by = (px: number) => strip.scrollBy({ left: px, behavior: "smooth" });
+    const page = () => Math.max(120, strip.clientWidth * 0.7);
+    const left = cmd("<-", () => by(-page()));
+    const right = cmd("->", () => by(page()));
+    const nav = document.createElement("span");
+    nav.className = "ws-nav";
+    nav.append(left, right);
+    r.addEventListener("wheel", (e) => {
+      e.stopPropagation();
+      by((e.deltaY || e.deltaX) > 0 ? 160 : -160);
+    });
+    const update = () => {
+      const max = strip.scrollWidth - strip.clientWidth;
+      const over = max > 2;
+      const at = strip.scrollLeft;
+      nav.style.visibility = over ? "" : "hidden";
+      strip.classList.toggle("more-left", over && at > 2);
+      strip.classList.toggle("more-right", over && at < max - 2);
+      left.disabled = !(over && at > 2);
+      right.disabled = !(over && at < max - 2);
+    };
+    strip.addEventListener("scroll", update, { passive: true });
+    new ResizeObserver(update).observe(strip);
+    requestAnimationFrame(update);
+    r.append(term(label, "ws-label"), pin, strip, nav);
+    this.body.append(r);
   }
 
   /** A label and a chip per choice; the chosen one reads [name]. An unknown value marks the
