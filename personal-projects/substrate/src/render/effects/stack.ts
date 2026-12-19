@@ -13,6 +13,7 @@
 import { FullscreenPass, deleteTarget, ensureTarget } from "../gl";
 import type { FrameInfo, RenderTarget } from "../types";
 import { findEffect, withDefaults } from "./registry";
+import { hasMotion, movedParams } from "./motion";
 import { BLENDS, type EffectInstance, type Layer, type Params } from "./types";
 
 const BLEND = /* glsl */ `#version 300 es
@@ -59,6 +60,7 @@ export class EffectStack {
   }
 
   get animated() {
+    if (hasMotion(this.list)) return true;
     return this.list.some((l) => {
       if (!l.enabled) return false;
       const def = findEffect(l.effect);
@@ -99,7 +101,8 @@ export class EffectStack {
     const ids = new Set(this.list.map((l) => l.id));
     for (const id of [...this.live.keys()]) if (!ids.has(id)) this.drop(gl, id);
 
-    const active = this.list.filter((l) => l.enabled && l.opacity > 0.001 && findEffect(l.effect));
+    // A layer whose opacity moves may be at 0 now but not later: it stays in the list.
+    const active = this.list.filter((l) => l.enabled && (l.opacity > 0.001 || l.motion?.["@opacity"]?.on) && findEffect(l.effect));
     if (active.length === 0) return input;
     const { width: w, height: h } = frame;
     this.ping = ensureTarget(gl, this.ping, w, h);
@@ -111,11 +114,15 @@ export class EffectStack {
       const live = this.instance(gl, layer);
       if (!live) continue;
       const def = findEffect(layer.effect)!;
+      // Own settings, moved by their motions, then a transition's overrides on top.
+      const moved = movedParams(def, layer, withDefaults(def, layer.params), frame.time);
       const over = this.overrides?.get(layer.id);
-      const params = over ? { ...withDefaults(def, layer.params), ...over } : withDefaults(def, layer.params);
+      const params = over ? { ...moved.params, ...over } : moved.params;
+      const opacity = moved.opacity;
+      if (opacity <= 0.001) continue;
       const out = flip ? this.pong! : this.ping!;
       flip = !flip;
-      const direct = layer.blend === "normal" && layer.opacity >= 0.999;
+      const direct = layer.blend === "normal" && opacity >= 0.999;
       const target = direct ? out : (this.scratch = ensureTarget(gl, this.scratch, w, h));
       live.inst.render(
         gl,
@@ -134,7 +141,7 @@ export class EffectStack {
         this.blend.draw(
           gl,
           { u_base: current, u_layer: target.texture },
-          { u_opacity: Math.max(0, Math.min(1, layer.opacity)), u_mode: Math.max(0, BLENDS.indexOf(layer.blend)) },
+          { u_opacity: Math.max(0, Math.min(1, opacity)), u_mode: Math.max(0, BLENDS.indexOf(layer.blend)) },
           out,
         );
       }

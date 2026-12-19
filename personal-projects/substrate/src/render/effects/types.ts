@@ -15,6 +15,7 @@
 // Adding an effect = adding ONE file in ./fx/ that default-exports an EffectDef.
 // The registry picks it up by itself; the mixer builds its controls from `params`.
 import type { FrameInfo, RenderTarget } from "../types";
+import type { Motion } from "./motion";
 
 export type ParamValue = number | boolean | string;
 export type Params = Record<string, ParamValue>;
@@ -97,6 +98,8 @@ export interface Layer {
   opacity: number;
   blend: BlendMode;
   params: Params;
+  /** Settings that move by themselves (setting key, or "@opacity" → motion). See ./motion.ts. */
+  motion?: Record<string, Motion>;
 }
 
 export interface Preset {

@@ -4,15 +4,22 @@
 // - Frames are drawn only on demand. A still image with a still effect is drawn once.
 // - Videos request a frame only when they have a new frame (not every display refresh).
 // - While paused, nothing is scheduled and videos stop decoding.
+// - Never more than MAX_FPS frames a second, whatever moves (motion, transitions, videos):
+//   always under the display's refresh, always light on the GPU (user's rule, v0.11).
 import type { FitMode } from "../bridge";
 import { FitPass } from "./fit";
 import { ensureTarget, deleteTarget, FullscreenPass } from "./gl";
 import { EffectStack } from "./effects/stack";
 import type { Layer } from "./effects/types";
+import { movedLayers } from "./effects/motion";
+import { findEffect, withDefaults } from "./effects/registry";
 import type { FrameInfo, RenderTarget, Source } from "./types";
 import { PresetPlayer } from "./transitions/player";
 import { QUICK_FADE } from "./transitions/registry";
 import type { TransitionPreset } from "./transitions/types";
+
+/** The frame-rate ceiling for everything the wallpaper draws. */
+export const MAX_FPS = 60;
 
 const COPY = /* glsl */ `#version 300 es
 precision highp float; in vec2 v_uv; out vec4 o; uniform sampler2D u_input;
@@ -127,6 +134,11 @@ export class Viewport {
   mouse = { x: -1, y: -1 };
 
   constructor(private renderer: Renderer) {}
+
+  /** Seconds on this viewport's clock (stops while paused): the time motion runs on. */
+  time(now = performance.now()) {
+    return ((this.paused ? this.pausedAt : now) - this.startedAt) / 1000;
+  }
 
   get busy() {
     return this.run !== null || (this.current?.animated ?? false);
@@ -296,13 +308,13 @@ export class Viewport {
     let a: WebGLTexture | null = null;
     let b: WebGLTexture | null = null;
     if (showA && run.from && run.exit) {
-      run.from.stack.overrides = run.exit.overrides(run.from.layers, t, true);
+      run.from.stack.overrides = run.exit.overrides(movedLayers(run.from.layers, f.time, findEffect, withDefaults), t, true);
       const tex = run.from.render(gl, fit, f);
       if (tex) a = run.exit.apply(gl, tex, t, f, dpr, true);
     }
     if (showB && !(run.preview && showA)) {
       const tb = t - run.entStart;
-      run.to.stack.overrides = run.entrance ? run.entrance.overrides(run.to.layers, tb) : null;
+      run.to.stack.overrides = run.entrance ? run.entrance.overrides(movedLayers(run.to.layers, f.time, findEffect, withDefaults), tb) : null;
       const tex = run.to.render(gl, fit, f);
       if (tex) b = run.entrance ? run.entrance.apply(gl, tex, tb, f, dpr) : tex;
     }
@@ -335,7 +347,9 @@ export class Renderer {
   private paused = false;
   private dpr = window.devicePixelRatio || 1;
   /** Frames drawn and time spent on them (CPU side), for the app_usage module. */
-  private counted = { frames: 0, ms: 0, since: performance.now(), last: 0, gap: Infinity };
+  private counted = { frames: 0, ms: 0, since: performance.now(), lastTick: 0, gap: Infinity };
+  /** When the next frame is due (the MAX_FPS cap). */
+  private due = 0;
 
   constructor(readonly canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -392,10 +406,21 @@ export class Renderer {
   private frame(now: number) {
     this.rafId = 0;
     if (this.paused) return;
-    const t0 = performance.now();
     const c = this.counted;
-    if (c.last && now - c.last > 2) c.gap = Math.min(c.gap, now - c.last);
-    c.last = now;
+    // Every display refresh counts for the refresh rate, drawn or skipped.
+    if (c.lastTick && now - c.lastTick > 2) c.gap = Math.min(c.gap, now - c.lastTick);
+    c.lastTick = now;
+    // The cap: skip display refreshes until the next frame is due. Due times advance by a
+    // fixed step (not from "now"), so a 165Hz display alternates 2- and 3-refresh gaps and
+    // averages exactly MAX_FPS; half a refresh of slack keeps 60Hz displays at every frame.
+    const step = 1000 / MAX_FPS;
+    const slack = Math.min(step / 2, (Number.isFinite(c.gap) ? c.gap : 1000 / 60) / 2);
+    if (this.due && now < this.due - slack) {
+      this.rafId = requestAnimationFrame((n) => this.frame(n));
+      return;
+    }
+    this.due = this.due && now - this.due < step ? this.due + step : now + step;
+    const t0 = performance.now();
     const gl = this.gl;
     const w = Math.round(this.canvas.clientWidth * this.dpr);
     const h = Math.round(this.canvas.clientHeight * this.dpr);
@@ -412,6 +437,9 @@ export class Renderer {
     c.frames++;
     c.ms += performance.now() - t0;
     if (this.viewports.some((v) => v.busy)) this.requestFrame();
-    else c.last = 0; // idle: the next frame's gap says nothing about the refresh rate
+    else {
+      c.lastTick = 0; // idle: the next frame's gap says nothing about the refresh rate
+      this.due = 0; // the next frame after idle draws at once
+    }
   }
 }

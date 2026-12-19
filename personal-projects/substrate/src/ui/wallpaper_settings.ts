@@ -6,6 +6,7 @@
 //     // exit      [quick_fade] ...
 //     // connect   [sequence] overlap   <- 50% ->
 //     // fit       [fill] fit stretch
+//     // loop      [x] blend  <- 1.0s ->       (videos only: crossfade the end into the start)
 //
 //   [presentation]   a folder's settings (a folder card, or an item inside one)
 //     // transition  [own] ascii_ramp ...       (own = each wallpaper's own transitions)
@@ -36,6 +37,8 @@ type Choice = { id: string; name: string };
 const FITS: FitMode[] = ["fill", "fit", "stretch"];
 const OVERLAP_STEP = 0.1;
 export const DEFAULT_CYCLE = 300;
+export const DEFAULT_LOOP_BLEND = 1;
+const LOOP_STEP = 0.25;
 
 /** 45s, 2m30s, 5m, 1h30m */
 export function cycleLabel(secs: number) {
@@ -136,6 +139,24 @@ export class WallpaperSettingsPanel {
       conn.append(cmd("<-", () => step(-OVERLAP_STEP)), term(`${Math.round(now * 100)}%`, "ws-val"), cmd("->", () => step(OVERLAP_STEP)));
     }
     this.row("// fit", FITS.map((f) => ({ id: f, name: f })), this.host.fit(id), (v) => this.host.setFit(id, v as FitMode));
+    if (this.item?.kind === "video") {
+      // Loop blend: crossfade the video's last moment into its first (imperfect loops).
+      const b = { on: false, length: DEFAULT_LOOP_BLEND, ...s.loopBlend };
+      const loop = this.row("// loop", [], "", () => {});
+      loop.append(
+        cmd(`${b.on ? "[x]" : "[ ]"} blend`, () => {
+          this.host.set(id, { loopBlend: { ...b, on: !b.on } });
+          this.render();
+        }, b.on ? "on" : ""),
+      );
+      if (b.on) {
+        const step = (d: number) => {
+          this.host.set(id, { loopBlend: { ...b, length: Math.max(LOOP_STEP, Math.min(5, b.length + d)) } });
+          this.render();
+        };
+        loop.append(cmd("<-", () => step(-LOOP_STEP)), term(`${b.length.toFixed(2)}s`, "ws-val"), cmd("->", () => step(LOOP_STEP)));
+      }
+    }
   }
 
   private presentationRows(folder: string) {

@@ -329,7 +329,22 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
   content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 2px;
   background: linear-gradient(to right, #fff var(--p, 0%), rgba(255, 255, 255, 0.14) var(--p, 0%));
 }
-.slider .thumb { position: absolute; top: 0; left: calc(var(--p, 0%) - 2px); width: 4px; height: 14px; background: #fff; border-radius: 1px; }
+.slider .thumb { position: absolute; top: 0; left: calc(var(--t, var(--p, 0%)) - 2px); width: 4px; height: 14px; background: #fff; border-radius: 1px; }
+/* Motion (controls.ts → motionRangeControl): the range it moves over, and its row. */
+.slider .band { position: absolute; top: 4px; height: 6px; left: var(--b0); width: calc(var(--b1) - var(--b0)); background: rgba(255, 255, 255, 0.16); border-radius: 1px; }
+.slider.small { height: 10px; }
+.slider.small::before { top: 4px; }
+.slider.small .thumb { height: 10px; }
+.ctl-right { display: flex; align-items: baseline; gap: 10px; }
+.mtog { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink-sym); }
+.mtog.hov { color: var(--ink-word); }
+.mtog.on, .mtog.on .sym { color: var(--ink); }
+.motion { display: grid; gap: 6px; padding: 4px 0 2px 10px; box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.12); }
+.motion[hidden] { display: none; }
+.motion .mrow { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.motion .mlabel { width: 7ch; flex: none; color: var(--ink-sym); }
+.motion .mval { min-width: 4ch; text-align: center; }
+.motion .chips { gap: 2px 10px; }
 .slider.hov .thumb { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18); }
 .chips { display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .chip { background: none; border: 0; padding: 3px 0; cursor: pointer; color: var(--ink-sym); }

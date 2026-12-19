@@ -12,16 +12,16 @@ import { EmptySource } from "./empty";
 import { ImageSource } from "./image";
 import { SceneSource } from "./scene";
 import { ShaderSource } from "./shader";
-import { VideoSource } from "./video";
+import { VideoSource, type LoopBlend } from "./video";
 
-export function createSource(item: MediaItem | null, onVideoEnd?: () => void): Source {
+export function createSource(item: MediaItem | null, onVideoEnd?: () => void, loopBlend?: LoopBlend): Source {
   if (!item) return new EmptySource();
   const url = mediaUrl(item);
   switch (item.kind) {
     case "image":
       return new ImageSource(url);
     case "video":
-      return new VideoSource(url, onVideoEnd);
+      return new VideoSource(url, onVideoEnd, loopBlend);
     case "shader":
       return new ShaderSource(url);
     case "scene":

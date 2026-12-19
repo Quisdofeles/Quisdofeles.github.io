@@ -1,15 +1,18 @@
 // The effect mixer: two glass cards on the screen edges, the wallpaper live in between.
 //
 //   left  — preset name (typing), the layer stack: add, drag to reorder, on/off, delete
-//   right — the selected layer: opacity, blend mode, then every setting of its effect
+//   right — the selected layer: opacity, blend mode, then every setting of its effect.
+//           Every slider has a motion toggle [~] (v0.11, ../render/effects/motion.ts): the
+//           setting then moves by itself around the slider's value; the thumb follows it.
 //
 // The wallpaper window comes in front of all apps while the mixer is open (the only place
 // typing is allowed) and drops back behind the icons when it closes. Every change goes
 // straight to the wallpaper through onChange; nothing is saved until "save".
 import { EFFECTS, findEffect, newLayer, withDefaults } from "../render/effects/registry";
-import { BLENDS, type Layer, type Preset } from "../render/effects/types";
+import { BLENDS, type EffectDef, type Layer, type Preset } from "../render/effects/types";
+import { OPACITY_KEY, moveValue, motionOn, rangeOf, type Motion } from "../render/effects/motion";
 import { cleanName } from "../effects/presets";
-import { chipsControl, paramControl, rangeControl } from "./controls";
+import { chipsControl, motionRangeControl, paramControl } from "./controls";
 import { cmd, setTerm, term } from "./term";
 
 export interface MixerHost {
@@ -17,6 +20,8 @@ export interface MixerHost {
   onChange(layers: Layer[]): void;
   onSave(preset: Preset): void;
   onCancel(): void;
+  /** The wallpaper's motion clock (seconds), so live thumbs match what's on screen. */
+  time(): number;
 }
 
 export class Mixer {
@@ -26,6 +31,10 @@ export class Mixer {
   private addList: HTMLElement | null = null;
   private selected: string | null;
   private closed = false;
+  /** Live thumbs of moving sliders, refreshed ~30 times a second while the mixer is open. */
+  private tickers: (() => void)[] = [];
+  private raf = 0;
+  private lastTick = 0;
   private onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") this.cancel();
     else if (e.key === "s" && (e.ctrlKey || e.metaKey)) {
@@ -47,6 +56,33 @@ export class Mixer {
     this.buildRight();
     root.append(this.left, this.right);
     window.addEventListener("keydown", this.onKey);
+    const loop = (now: number) => {
+      this.raf = requestAnimationFrame(loop);
+      if (now - this.lastTick < 33) return;
+      this.lastTick = now;
+      for (const t of this.tickers) t();
+    };
+    this.raf = requestAnimationFrame(loop);
+  }
+
+  /** A slider with its motion toggle, for one numeric setting (or the layer's opacity). */
+  private moving(layer: Layer, def: EffectDef, key: string, value: number, onInput: (v: number) => void) {
+    const r = rangeOf(def, key)!;
+    const ctl = motionRangeControl(key === OPACITY_KEY ? "opacity" : key, r, value, onInput, {
+      get: () => layer.motion?.[key],
+      set: (m: Motion) => {
+        layer.motion = { ...layer.motion, [key]: m };
+        this.host.onChange(this.draft.layers);
+      },
+      live: () => {
+        const m = layer.motion?.[key];
+        if (!motionOn(m)) return null;
+        const center = key === OPACITY_KEY ? layer.opacity : Number(layer.params[key]);
+        return moveValue(m, center, r.min, r.max, this.host.time(), layer.id + key);
+      },
+    });
+    this.tickers.push(ctl.tick);
+    return ctl.el;
   }
 
   // ---------- left: name + stack ----------
@@ -208,6 +244,7 @@ export class Mixer {
   // ---------- right: selected layer ----------
   private buildRight() {
     this.right.innerHTML = "";
+    this.tickers = [];
     const layer = this.draft.layers.find((l) => l.id === this.selected);
     const def = layer ? findEffect(layer.effect) : undefined;
     const head = document.createElement("div");
@@ -223,7 +260,7 @@ export class Mixer {
     }
     scroll.append(term("// layer", "section", "div"));
     scroll.append(
-      rangeControl("opacity", { min: 0, max: 1, step: 0.01 }, layer.opacity, (v) => {
+      this.moving(layer, def, OPACITY_KEY, layer.opacity, (v) => {
         layer.opacity = v;
         this.host.onChange(this.draft.layers);
       }),
@@ -237,6 +274,15 @@ export class Mixer {
     layer.params = params;
     for (const p of def.params) {
       if (p.when && !p.when(params)) continue;
+      if (p.type === "range") {
+        scroll.append(
+          this.moving(layer, def, p.key, Number(params[p.key]), (v) => {
+            params[p.key] = v;
+            this.host.onChange(this.draft.layers);
+          }),
+        );
+        continue;
+      }
       scroll.append(
         paramControl(p, params[p.key], (v) => {
           params[p.key] = v;
@@ -275,6 +321,7 @@ export class Mixer {
   close() {
     if (this.closed) return;
     this.closed = true;
+    cancelAnimationFrame(this.raf);
     window.removeEventListener("keydown", this.onKey);
     this.left.remove();
     this.right.remove();

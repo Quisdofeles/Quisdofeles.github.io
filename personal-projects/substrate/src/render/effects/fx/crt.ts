@@ -1,4 +1,5 @@
 // Scanlines / CRT: horizontal lines, a curved glass screen, an RGB phosphor mask, flicker.
+// roll_speed (v0.11) scrolls the lines down the screen, like an old TV (lines per second).
 import { num, singlePass } from "../lib/simple";
 
 export default singlePass({
@@ -11,16 +12,17 @@ export default singlePass({
     { key: "curvature", type: "range", min: 0, max: 0.5, step: 0.01, default: 0.08 },
     { key: "rgb_mask", type: "toggle", default: true },
     { key: "flicker", type: "range", min: 0, max: 1, step: 0.01, default: 0.1 },
+    { key: "roll_speed", type: "range", min: 0, max: 10, step: 0.05, default: 0 },
   ],
   frag: /* glsl */ `
-uniform float u_lines, u_strength, u_curve, u_mask, u_flicker;
+uniform float u_lines, u_strength, u_curve, u_mask, u_flicker, u_roll;
 void main() {
   vec2 uv = v_uv * 2.0 - 1.0;
   uv *= 1.0 + u_curve * dot(uv.yx, uv.yx) * vec2(0.25, 0.35);
   vec2 st = uv * 0.5 + 0.5;
   if (any(lessThan(st, vec2(0.0))) || any(greaterThan(st, vec2(1.0)))) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }
   vec3 c = texture(u_input, st).rgb;
-  float s = 0.5 + 0.5 * cos(st.y * u_lines * 6.2831853);
+  float s = 0.5 + 0.5 * cos((st.y * u_lines + u_roll) * 6.2831853);
   c *= 1.0 - u_strength * s;
   if (u_mask > 0.5) {
     float m = mod(floor(gl_FragCoord.x / max(u_dpr, 1.0)), 3.0);
@@ -32,12 +34,14 @@ void main() {
   vec2 e = smoothstep(0.0, 0.02 + u_curve * 0.05, st) * smoothstep(0.0, 0.02 + u_curve * 0.05, 1.0 - st);
   o = vec4(c * e.x * e.y, 1.0);
 }`,
-  uniforms: (p) => ({
+  uniforms: (p, ctx) => ({
     u_lines: num(p, "line_density"),
     u_strength: num(p, "line_strength"),
     u_curve: num(p, "curvature"),
     u_mask: p.rgb_mask ? 1 : 0,
     u_flicker: num(p, "flicker"),
+    // Phase only (fract): the line pattern repeats every line, so time never loses precision.
+    u_roll: (ctx.frame.time * num(p, "roll_speed")) % 1,
   }),
-  animated: (p) => num(p, "flicker") > 0,
+  animated: (p) => num(p, "flicker") > 0 || num(p, "roll_speed") > 0,
 });

@@ -5,6 +5,7 @@
 // delete them like any other. Each is a small example of how layers combine.
 import { findEffect, newLayerId, withDefaults } from "../render/effects/registry";
 import type { Layer, Params, Preset } from "../render/effects/types";
+import type { Motion } from "../render/effects/motion";
 
 const layer = (effect: string, params: Params = {}, extra: Partial<Layer> = {}): Layer => ({
   id: newLayerId(),
@@ -15,6 +16,7 @@ const layer = (effect: string, params: Params = {}, extra: Partial<Layer> = {}):
   params: withDefaults(findEffect(effect)!, params),
   ...extra,
 });
+// (A layer's motion goes in `extra`: { motion: { cell_size: {...} } }.)
 
 export function starterPresets(): Preset[] {
   const t = 1;
@@ -42,7 +44,7 @@ export function starterPresets(): Preset[] {
       name: "led_matrix",
       created: t + 2,
       layers: [
-        layer("led", { dot_size: 9, spacing: 0.3, glow: 0.5, unlit_brightness: 0.06 }),
+        layer("matrix", { shape: "circle", cell_size: 9, gap: 0.3, glow: 0.5, led_shading: 1, unlit_brightness: 0.06 }),
         layer("bloom", { threshold: 0.45, intensity: 0.6, radius: 10 }),
       ],
     },
@@ -52,7 +54,7 @@ export function starterPresets(): Preset[] {
       created: t + 3,
       layers: [
         layer("color", { saturation: 1.25, contrast: 1.1 }),
-        layer("pixelate", { block_size: 10, shape: "rounded", gap: 0.08, colors: 6 }),
+        layer("matrix", { shape: "rounded", cell_size: 10, gap: 0.08, colors: 6, glow: 0, led_shading: 0, show_unlit: false }),
         layer("vignette", { amount: 0.4 }),
       ],
     },
@@ -78,6 +80,92 @@ export function starterPresets(): Preset[] {
       ],
     },
   ];
+}
+
+const moving = (shape: Motion["shape"], speed: number, amount: number, offset = 0): Motion => ({ on: true, shape, speed, amount, offset });
+
+/** v0.11: presets that show off motion (added once, flags.motionPresetsSeeded). */
+export function motionPresets(): Preset[] {
+  const t = 10;
+  return [
+    {
+      id: "starter_breathing",
+      name: "breathing",
+      created: t,
+      layers: [
+        layer("ascii", { cell_size: 9, charset: "classic", gamma: 1.4 }, { motion: { cell_size: moving("smooth", 6, 1.5) } }),
+        layer("vignette", { amount: 0.35 }),
+      ],
+    },
+    {
+      id: "starter_flicker",
+      name: "flicker",
+      created: t + 1,
+      layers: [
+        layer("color", { brightness: -0.02, contrast: 1.05 }, { motion: { brightness: moving("drift", 1.2, 0.06), contrast: moving("step", 0.35, 0.04, 0.3) } }),
+        layer("crt", { line_density: 480, line_strength: 0.25, curvature: 0.04, rgb_mask: false, flicker: 0.35 }),
+      ],
+    },
+    {
+      id: "starter_shimmer",
+      name: "shimmer",
+      created: t + 2,
+      layers: [layer("ascii", { cell_size: 7, charset: "classic", gamma: 1.5, cycle: true, cycle_neighbors: 5, cycle_speed: 4, cycle_sync: 0 })],
+    },
+    {
+      id: "starter_signal",
+      name: "signal",
+      created: t + 3,
+      layers: [
+        layer("crt", { line_density: 420, line_strength: 0.4, curvature: 0.06, rgb_mask: false, flicker: 0.1, roll_speed: 0.6 }),
+        layer("chromatic", { amount: 3, mode: "radial" }, { motion: { amount: moving("pulse", 5, 3) } }),
+      ],
+    },
+  ];
+}
+
+/**
+ * v0.11: led_matrix and pixelate became one matrix effect. Converts old layers in place
+ * (settings renamed, the look kept); true if anything changed.
+ */
+export function migrateLayers(layers: Layer[]): boolean {
+  let changed = false;
+  for (const l of layers) {
+    const p = l.params ?? {};
+    if (l.effect === "led") {
+      l.effect = "matrix";
+      l.params = withDefaults(findEffect("matrix")!, {
+        shape: "circle",
+        cell_size: p.dot_size ?? 8,
+        gap: p.spacing ?? 0.25,
+        glow: p.glow ?? 0.5,
+        led_shading: 1,
+        colors: 32,
+        show_unlit: p.show_unlit ?? true,
+        unlit_brightness: p.unlit_brightness ?? 0.06,
+      });
+      if (l.motion) l.motion = renameKeys(l.motion, { dot_size: "cell_size", spacing: "gap" });
+      changed = true;
+    } else if (l.effect === "pixelate") {
+      l.effect = "matrix";
+      l.params = withDefaults(findEffect("matrix")!, {
+        shape: p.shape ?? "square",
+        cell_size: p.block_size ?? 10,
+        gap: p.gap ?? 0,
+        colors: p.colors ?? 32,
+        glow: p.glow ?? 0,
+        led_shading: 0,
+        show_unlit: false,
+      });
+      if (l.motion) l.motion = renameKeys(l.motion, { block_size: "cell_size" });
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function renameKeys<T>(o: Record<string, T>, names: Record<string, string>): Record<string, T> {
+  return Object.fromEntries(Object.entries(o).map(([k, v]) => [names[k] ?? k, v]));
 }
 
 /** Presets in library order. */

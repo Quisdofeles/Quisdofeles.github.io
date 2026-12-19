@@ -2,7 +2,7 @@
 //
 // Draws a set of characters into one texture row, once. Characters are sorted by how much
 // ink they have (emptiest first), so ANY set — including one typed in the mixer — maps
-// dark → bright correctly. The ASCII shader then picks a glyph per cell by brightness:
+// dark → bright correctly. The measured coverage goes along (ASCII cycling uses it). The ASCII shader then picks a glyph per cell by brightness:
 //
 //   float index = floor(level * (u_count - 1.0) + 0.5);
 //   vec2 atlasUV = vec2((index + cellUV.x) / u_count, cellUV.y);
@@ -11,6 +11,8 @@ export interface GlyphAtlas {
   texture: WebGLTexture;
   /** Number of glyphs (laid out left → right in a single row, emptiest first). */
   count: number;
+  /** Share of its cell each glyph covers (0..1), in atlas order (emptiest first). */
+  coverage: number[];
   dispose(gl: WebGL2RenderingContext): void;
 }
 
@@ -52,6 +54,8 @@ export function createGlyphAtlas(gl: WebGL2RenderingContext, opts: GlyphAtlasOpt
     return sum;
   });
   const order = unique.map((_, i) => i).sort((a, b) => ink[a] - ink[b]);
+  const samples = Math.ceil(cellH / 2) * Math.ceil(cellW / 2) * 255;
+  const coverage = order.map((i) => ink[i] / samples);
 
   const sorted = document.createElement("canvas");
   sorted.width = canvas.width;
@@ -71,5 +75,5 @@ export function createGlyphAtlas(gl: WebGL2RenderingContext, opts: GlyphAtlasOpt
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindTexture(gl.TEXTURE_2D, null);
 
-  return { texture, count: unique.length, dispose: (g) => g.deleteTexture(texture) };
+  return { texture, count: unique.length, coverage, dispose: (g) => g.deleteTexture(texture) };
 }

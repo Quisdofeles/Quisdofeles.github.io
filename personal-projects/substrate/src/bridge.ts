@@ -112,6 +112,8 @@ export interface WallpaperSettings {
    *  early, by `overlap` (0–1) of the exit. */
   connect?: "sequence" | "overlap";
   overlap?: number;
+  /** Videos: crossfade the last `length` seconds into the start, so imperfect loops look smooth. */
+  loopBlend?: { on: boolean; length: number };
 }
 
 export const CYCLE_PRESETS = [30, 60, 300, 900, 3600] as const;

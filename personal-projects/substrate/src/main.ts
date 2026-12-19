@@ -11,13 +11,15 @@
 import "@fontsource/share-tech-mono/400.css";
 import "./ui/styles.css";
 import { api, events, type PresentationSettings, type WallpaperSettings, type FitMode, type MediaItem, type Metrics, type NowPlaying, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
-import { clonePreset, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
+import { clonePreset, migrateLayers, motionPresets, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
 import { ModuleLayer } from "./modules/host";
 import { FIT, defaultLayout, gridFor, type Rect } from "./modules/layout";
 import { Renderer, type TransitionPlan, type Viewport } from "./render/compositor";
 import type { Layer, Preset } from "./render/effects/types";
 import { createContext } from "./render/gl";
 import { createSource } from "./render/sources";
+import { VideoSource, type LoopBlend } from "./render/sources/video";
+import { DEFAULT_LOOP_BLEND } from "./ui/wallpaper_settings";
 import { EffectsLibrary, ModulesLibrary, TransitionsLibrary } from "./ui/libraries";
 import { TransitionEditor } from "./ui/transition_editor";
 import { cloneTransition, newTransitionId, nextTransitionName, sortTransitions, starterTransitions } from "./transitions/presets";
@@ -185,6 +187,42 @@ class Wall {
     await api.saveUi("flags", "presetsSeeded", true);
   }
 
+  /** v0.11: the motion starters (breathing, flicker, shimmer, signal), added once. */
+  private async seedMotionPresets() {
+    if (this.config.flags.motionPresetsSeeded) return;
+    for (const p of motionPresets()) {
+      if (!this.config.presets[p.id]) {
+        this.config.presets[p.id] = p;
+        await api.saveUi("presets", p.id, p);
+      }
+    }
+    this.config.flags.motionPresetsSeeded = true;
+    await api.saveUi("flags", "motionPresetsSeeded", true);
+  }
+
+  /**
+   * v0.11: led_matrix and pixelate merged into matrix. Every window converts the same way, so
+   * they agree; saving the same result twice is harmless. Transitions that animated an old
+   * setting follow it to its new name.
+   */
+  private async migrateMatrix() {
+    for (const [id, preset] of Object.entries(this.config.presets)) {
+      if (preset?.layers && migrateLayers(preset.layers)) await api.saveUi("presets", id, preset);
+    }
+    const names: Record<string, string> = { dot_size: "cell_size", spacing: "gap", block_size: "cell_size" };
+    for (const [id, t] of Object.entries(this.config.transitions)) {
+      let changed = false;
+      for (const l of t?.layers ?? [])
+        for (const a of l.animate ?? [])
+          if (a.effect === "led" || a.effect === "pixelate") {
+            a.effect = "matrix";
+            a.key = names[a.key] ?? a.key;
+            changed = true;
+          }
+      if (changed) await api.saveUi("transitions", id, t);
+    }
+  }
+
   /** One starter per transition, copied in once (like the effect presets). */
   private async seedTransitions() {
     if (this.config.flags.transitionsSeeded) return;
@@ -198,11 +236,26 @@ class Wall {
     await api.saveUi("flags", "transitionsSeeded", true);
   }
 
+  /** v0.11: matrix_ramp joined the starters: added once for settings seeded before it. */
+  private async seedMatrixRamp() {
+    if (this.config.flags.matrixRampSeeded) return;
+    const p = starterTransitions().find((t) => t.id === "starter_t_matrix_ramp");
+    if (p && !this.config.transitions[p.id]) {
+      this.config.transitions[p.id] = p;
+      await api.saveUi("transitions", p.id, p);
+    }
+    this.config.flags.matrixRampSeeded = true;
+    await api.saveUi("flags", "matrixRampSeeded", true);
+  }
+
   async start() {
     const dpr = window.devicePixelRatio || 1;
     [this.config, this.media] = await Promise.all([api.getConfig(), api.listMedia()]);
     await this.seedPresets();
     await this.seedTransitions();
+    await this.migrateMatrix();
+    await this.seedMotionPresets();
+    await this.seedMatrixRamp();
     await this.migrateEffects();
 
     // The media fills the whole window (full bleed, under the taskbar too, like any wallpaper);
@@ -260,6 +313,7 @@ class Wall {
     else if (v.media) this.viewport.setFit(this.fitFor(v.media));
     // While the mixer is open it owns the effect on this window.
     if (!this.mixer) this.applyEffect();
+    this.applyLoopBlend();
     for (const a of this.areas) {
       const saved = this.config.modules[a.key];
       if (saved && JSON.stringify(saved) !== JSON.stringify(a.modules.placed)) a.modules.setLayout(saved);
@@ -292,9 +346,21 @@ class Wall {
       if (found && now.media === found.id && now.presentation && this.config.presentations[now.presentation]?.videoToEnd)
         void api.videoEnded(found.id);
     };
-    const ok = await this.viewport.show(createSource(found, onEnd), layers, found ? this.fitFor(found.id) : "fill", plan);
+    const ok = await this.viewport.show(createSource(found, onEnd, this.loopBlendOf(found?.id)), layers, found ? this.fitFor(found.id) : "fill", plan);
     if (!ok && found) console.warn("[substrate] could not show", found.id);
     for (const a of this.areas) a.hint.style.display = found ? "none" : "grid";
+  }
+
+  /** A video wallpaper's loop blend (off unless set). */
+  private loopBlendOf(media: string | null | undefined): LoopBlend {
+    const b = this.wallpaper(media).loopBlend;
+    return { on: !!b?.on, length: b?.length ?? DEFAULT_LOOP_BLEND };
+  }
+
+  /** Loop blend changed (here or on another monitor): the playing video follows. */
+  private applyLoopBlend() {
+    const src = this.viewport.current?.source;
+    if (src instanceof VideoSource) src.setLoopBlend(this.loopBlendOf(this.view().media));
   }
 
   /** Put the saved preset on the wallpaper (live, no reload) if it changed. */
@@ -506,7 +572,10 @@ class Wall {
         get: (id) => this.wallpaper(id),
         set: (id, patch) => {
           this.saveWallpaper(id, patch);
-          if (id === this.view().media) this.applyEffect();
+          if (id === this.view().media) {
+            this.applyEffect();
+            this.applyLoopBlend();
+          }
         },
         fit: (id) => this.fitFor(id),
         setFit: (id, fit) => this.setFit(id, fit),
@@ -616,6 +685,7 @@ class Wall {
         this.applyEffect();
         end();
       },
+      time: () => this.viewport.time(),
     });
     this.viewport.setLayers(draft.layers);
     this.setGlassBlur(draft.layers);

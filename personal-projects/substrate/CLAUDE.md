@@ -76,7 +76,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   Recycle Bin, `media.rs → delete_media`). After `+ add_media` the carousel centres the new file with its ./settings open and a `> new_media` note (user asked). Thumbnails are 1280px wide (cache key suffix `-hd`).
 - `./settings` (`ui/wallpaper_settings.ts`): a glass panel under the centre card; the carousel
   lifts to fit it. Tabs `[wallpaper]` (effect, entrance, exit, connect sequence|overlap with a
-  <- N% -> stepper, fit) and `presentation` (folder card: only this tab; item in a folder: both).
+  <- N% -> stepper, fit, and for videos `// loop [x] blend <- 1.00s ->`) and `presentation` (folder card: only this tab; item in a folder: both).
   All chips, click-only; saves at once.
 - Presentations: a folder in the media folder (one level; ids "folder/file", `media.rs → safe_rel`).
   Folder card = its first 3 thumbs stacked; click (centred) starts it, `./open` browses, `<- back`.
@@ -111,13 +111,32 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - A preset is a stack of layers; a layer = effect id + on/off + opacity + blend
   (normal/add/screen/multiply/overlay) + params. Presets are plain JSON in `ui.presets`.
 - **Every setting must stay animatable**: ranges are numbers, colours `#rrggbb`, selects are
-  option strings, toggles booleans. Transitions (parked) will animate these later — don't
-  add settings that can't be interpolated or stepped.
+  option strings, toggles booleans. Transitions and motion animate them: don't add settings
+  that can't be interpolated or stepped.
+- **Motion** (v0.11, `motion.ts`): every slider in the mixer (opacity too, key `@opacity`) has
+  a `[~]` toggle; on, the setting moves around the slider's value (the centre): shape
+  smooth|drift|pulse|step, speed (s per cycle, stepper), amount (± in the setting's units,
+  a small slider, shown as a range), offset (stepper, 10%). Saved in `Layer.motion` with the
+  preset. The thumb follows the live value, a faint band shows the range (mixer ticks ~30/s).
+  Runs on the viewport clock (stops while paused, resumes where it was). Transitions read the
+  MOVED value as their target (`compositor → movedLayers`), so handing back never jumps.
+- **60 fps cap on everything** the wallpaper draws (user's rule, v0.11): `compositor.ts →
+  MAX_FPS`; the frame loop skips refreshes until the next frame is due (fixed-step due times,
+  so 165Hz averages exactly 60). Never draw faster; idle still draws nothing.
+- matrix (v0.11, user asked): led_matrix + pixelate merged. Shapes circle square rounded
+  triangle (mesh) diamond hexagon (honeycomb); cell_size, gap, led_shading, colors, glow,
+  unlit. Old layers convert on load (`effects/presets.ts → migrateLayers`).
+- ASCII: characters are sorted by measured ink (`glyphAtlas.ts`), always (user's choice).
+  Cycling (cycle, cycle_neighbors, cycle_speed, cycle_sync): each cell flips among the N
+  nearest in coverage, in the shader (lookup texture of window starts); blank cells stay
+  blank. The atlas is sampled with `textureGrad` (fract seams drew faint lines before).
+- scanlines_crt `roll_speed` scrolls the lines (user chose a setting over motion).
 - Adding an effect = one new file in `fx/` default-exporting an `EffectDef`
   (`lib/simple.ts → singlePass` for one-shader effects). The registry and the mixer pick it
   up automatically. Size settings are CSS px (multiply by `ctx.dpr`).
 - Starter presets (`src/effects/presets.ts`) are copied in once (`ui.flags.presetsSeeded`),
-  then they're ordinary user presets.
+  then they're ordinary user presets. Motion starters breathing, flicker, shimmer, signal:
+  `flags.motionPresetsSeeded`.
 - The mixer edits a draft live on the wallpaper; nothing is saved until `> save`.
 - `./effects` only makes and edits presets (click = pick, not apply); wallpapers choose theirs
   in ./settings. Editing a preset changes every wallpaper using it (user's model).
@@ -132,11 +151,12 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   params, and optional `animate` (moves a wallpaper effect setting from a value to its own).
   Written as an entrance; an exit plays it backwards. Kinds: reveal (black → shown) and resolve
   (changes the look; a preset with no reveal at 0 gets a short auto fade from black).
-- ascii_ramp: animates the wallpaper's own ASCII cell size if it has one, else runs its own
-  ASCII pass and fades to the image (user's choice).
+- ascii_ramp / matrix_ramp (`ramp.ts`): animate the wallpaper's own ASCII / matrix cell size
+  if it has one, else run their own pass (matrix_ramp has a shape setting) and fade to the
+  image (user's choice).
 - Adding a transition = one file in `fx/` (`lib.ts → shaderFx`). Starters (user's list, ONLY
-  these): ascii_ramp, glitch_slice, noise_dissolve, scan_wipe, crossfade, hard_cut, seeded once
-  (`flags.transitionsSeeded`). `./transitions` + editor mirror ./effects + mixer (editor in front).
+  these): ascii_ramp, matrix_ramp (v0.11, user asked; `flags.matrixRampSeeded`), glitch_slice,
+  noise_dissolve, scan_wipe, crossfade, hard_cut, seeded once (`flags.transitionsSeeded`). `./transitions` + editor mirror ./effects + mixer (editor in front).
 
 ## Modules (`src/modules/`)
 
@@ -203,7 +223,12 @@ Modules beyond the starters.
 
 - Test on both monitors. Dev runs share the real settings file
   (`%APPDATA%\io.github.quisdofeles.substrate\settings.json`): back it up before testing.
-- A dev build can't run next to the installed copy (single-instance); ask before quitting it.
+- A dev build can't run next to the installed copy (single-instance). For testing before a
+  release, quit it without asking (user said so); reinstall/restart it after.
+- Videos (`sources/video.ts`): no blend = the browser's own loop (measured ~1 extra frame;
+  a second player started at the end stalled ~250ms). Loop blend = a second player started
+  `length` s before the end, crossfaded. Best export: H.264 MP4, 2560×1440 (or 5120×1440 for
+  stretch), 30 or 60 fps (never above 60: drawing is capped), yuv420p, no audio, faststart.
 - `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 npx tauri dev` lets you
   screenshot and drive the wallpaper pages over the DevTools protocol.
 - Release: `scripts/release.ps1 <version>` (see README). The user wants releases after major
