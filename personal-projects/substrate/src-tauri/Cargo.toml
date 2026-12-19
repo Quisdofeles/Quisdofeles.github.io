@@ -1,6 +1,6 @@
 [package]
 name = "substrate"
-version = "0.10.2"
+version = "0.10.3"
 description = "Substrate:. live wallpaper"
 edition = "2021"
 
