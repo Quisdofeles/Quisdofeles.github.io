@@ -94,21 +94,30 @@ export class Orbit {
     this.touch();
   }
 
-  dragEnd() {
-    if (!this.dragging) return;
+  /** Let go. Returns the release speed in CSS px per second (0 if the pointer had stopped). */
+  dragEnd(): number {
+    if (!this.dragging) return 0;
     this.dragging = false;
     // Release speed from the last ~80ms of moves (none if the pointer had stopped).
     const t = performance.now();
     const recent = this.trail.filter((p) => t - p.t <= 80);
-    if (this.settings.glide && recent.length >= 2) {
+    let speed = 0;
+    if (recent.length >= 2) {
       const span = Math.max(16, t - recent[0].t) / 1000;
       const dx = recent.reduce((a, p) => a + p.dx, 0);
       const dy = recent.reduce((a, p) => a + p.dy, 0);
-      this.vel = { yaw: (-dx * DRAG_RATE) / span, pitch: (dy * DRAG_RATE) / span };
+      speed = Math.hypot(dx, dy) / span;
+      if (this.settings.glide) this.vel = { yaw: (-dx * DRAG_RATE) / span, pitch: (dy * DRAG_RATE) / span };
     }
     this.trail = [];
     this.moved = true;
     this.touch();
+    return speed;
+  }
+
+  /** No glide after this release (the scene used the drag for something else, e.g. the cube was shaken). */
+  stopGlide() {
+    this.vel = { yaw: 0, pitch: 0 };
   }
 
   /** Wheel notches (+ = zoom in). */

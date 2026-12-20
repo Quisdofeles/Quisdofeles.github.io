@@ -38,7 +38,7 @@ import { CYCLE_PRESETS, type FitMode, type MediaItem, type PresentationSettings,
 import { cmd, setTerm, term } from "./term";
 import { Slider } from "./controls";
 import { MOTION_SHAPES, SPEEDS, defaultMotion, motionOn, type Motion } from "../render/effects/motion";
-import { builtinScene, matchingPreset, sceneValues, type BuiltinScene, type SceneParam, type SceneSettings } from "../render/scenes/builtin";
+import { builtinScene, matchingPreset, sceneOptions, sceneValues, type BuiltinScene, type SceneParam, type SceneSettings } from "../render/scenes/builtin";
 import { viewSettings, type ViewSettings } from "../render/scenes/orbit";
 
 export interface SettingsHost {
@@ -54,6 +54,8 @@ export interface SettingsHost {
   previewScene?(media: string, scene: SceneSettings): void;
   /** A scene setting's value right now (moved by motion), null when it isn't moving. */
   liveScene?(media: string, key: string): number | null;
+  /** A built-in scene's ./command (e.g. ./scramble), for the one on screen. */
+  sceneCommand?(media: string, cmd: string): void;
 }
 
 type Tab = "wallpaper" | "view" | "scene" | "presentation";
@@ -219,13 +221,40 @@ export class WallpaperSettingsPanel {
     const motion: Record<string, Motion> = { ...(sc.motion ?? {}) };
     const save = (next: SceneSettings) => this.host.set(id, { scene: next });
     // Presets: the chosen one pinned; "custom" when the settings were changed by hand.
-    const match = matchingPreset(scene, sc);
-    const choices = scene.presets.map((p) => ({ id: p.id, name: p.id }));
-    this.pickRow("// preset", match ? choices : [{ id: "", name: "custom" }, ...choices], match ?? "", (pid) => {
-      const p = scene.presets.find((x) => x.id === pid);
-      if (!p) return;
-      this.motionKey = null;
-      save({ ...sc, params: { ...p.values }, motion: structuredClone(p.motion ?? {}) });
+    if (scene.presets.length) {
+      const match = matchingPreset(scene, sc);
+      const choices = scene.presets.map((p) => ({ id: p.id, name: p.id }));
+      this.pickRow("// preset", match ? choices : [{ id: "", name: "custom" }, ...choices], match ?? "", (pid) => {
+        const p = scene.presets.find((x) => x.id === pid);
+        if (!p) return;
+        this.motionKey = null;
+        save({ ...sc, params: { ...p.values }, motion: structuredClone(p.motion ?? {}) });
+      });
+    }
+    // Choices get a row each; switches and ./commands go on the end of the first rows.
+    const opts = sceneOptions(scene, sc);
+    const setOpt = (key: string, v: string | boolean) => {
+      const cur = this.sceneOf(id);
+      save({ ...cur, options: { ...sceneOptions(scene, cur), [key]: v } });
+      this.render();
+    };
+    const rows: HTMLElement[] = [];
+    for (const o of scene.options ?? []) {
+      if (!o.choices) continue;
+      rows.push(this.row(`// ${o.label}`, o.choices.map((c) => ({ id: c, name: c })), String(opts[o.key]), (v) => setOpt(o.key, v)));
+    }
+    const extras: HTMLElement[] = [];
+    for (const o of scene.options ?? []) {
+      if (o.choices) continue;
+      const on = !!opts[o.key];
+      extras.push(cmd(`${on ? "[x]" : "[ ]"} ${o.label}`, () => setOpt(o.key, !on), on ? "on" : ""));
+    }
+    for (const c of scene.commands ?? []) extras.push(cmd(`./${c}`, () => this.host.sceneCommand?.(id, c)));
+    extras.forEach((e, i) => {
+      const r = rows[i] ?? rows[rows.length - 1] ?? this.row("//", [], "", () => {});
+      if (!rows.length) rows.push(r);
+      e.classList.add("ws-extra");
+      r.append(e);
     });
     // Two sliders a line, the first one's name as the row label.
     const ps = scene.params;

@@ -449,6 +449,7 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .ws-slider .cmd.on, .ws-slider .cmd.on .sym { color: var(--ink); }
 .ws-sliders > .ws-sub { flex: none; color: var(--ink-sym); margin-left: 18px; }
 .ws-dim, .ws-dim .sym, .ws-dim .word { color: var(--ink-sym); }
+.ws-chips .ws-extra { margin-left: 18px; }
 
 /* Folder (presentation) cards: a few items stacked like a deck. */
 .switcher .card.folder { background: transparent; overflow: visible; }

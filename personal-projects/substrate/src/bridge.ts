@@ -231,6 +231,8 @@ export const api = {
   setEditMode: (on: boolean) => invoke("set_edit_mode", { on }),
   /** This window's 3D scene camera moved by the user: the other monitors follow. */
   sceneCamera: (state: CameraState) => invoke("scene_camera", { state }),
+  /** A built-in scene's message to its copies on the other monitors (the cube's moves). */
+  sceneEvent: (msg: unknown) => invoke("scene_event", { msg }),
   setWeatherWanted: (wanted: boolean) => invoke("set_weather_wanted", { wanted }),
   getWeather: () => invoke<Weather | null>("get_weather"),
   setNowPlayingWanted: (wanted: boolean) => invoke("set_now_playing_wanted", { wanted }),
@@ -275,6 +277,8 @@ export const events = {
   /** Another monitor moved the 3D scene's camera (live while it's dragged). */
   onCamera: (cb: (s: CameraState) => void) =>
     getCurrentWebviewWindow().listen<CameraState>("substrate:camera", (e) => cb(e.payload)),
+  /** A built-in scene's message from another monitor. */
+  onSceneEvent: (cb: (m: unknown) => void) => getCurrentWebviewWindow().listen<unknown>("substrate:scene", (e) => cb(e.payload)),
   onFront: (cb: (front: boolean) => void) =>
     getCurrentWebviewWindow().listen<boolean>("substrate:front", (e) => cb(e.payload)),
   /** A side mouse button (back / forward) on the bare desktop, forwarded by the app (physical px in this window). */

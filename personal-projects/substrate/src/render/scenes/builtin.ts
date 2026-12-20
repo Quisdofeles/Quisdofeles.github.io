@@ -18,6 +18,17 @@ export interface SceneSettings {
   /** Built-in scenes: their own settings by key, and motion on any of them. */
   params?: Record<string, number>;
   motion?: Record<string, Motion>;
+  /** Built-in scenes: their choices and switches (not animatable), by key. */
+  options?: Record<string, string | boolean>;
+}
+
+/** A choice (chips) or a switch ([x]) of a built-in scene. */
+export interface SceneOption {
+  key: string;
+  label: string;
+  /** Chips to pick from; none = an on/off switch. */
+  choices?: string[];
+  default: string | boolean;
 }
 
 export interface SceneParam {
@@ -43,6 +54,9 @@ export interface BuiltinScene {
   name: string;
   params: SceneParam[];
   presets: ScenePreset[];
+  options?: SceneOption[];
+  /** Commands in ./settings (e.g. ./scramble): run on the scene on screen. */
+  commands?: string[];
 }
 
 export const PLANET_ID = "builtin:planet";
@@ -58,6 +72,7 @@ export const PLANET: BuiltinScene = {
     { key: "size", label: "size", min: 0.4, max: 2, step: 0.05, unit: "x", default: 1 },
     { key: "flow", label: "flow", min: 0, max: 4, step: 0.05, unit: "x", default: 1 },
     { key: "glow", label: "glow", min: 0, max: 2, step: 0.05, unit: "x", default: 1 },
+    { key: "stars", label: "stars", min: 0, max: 2, step: 0.05, unit: "x", default: 1 },
   ],
   presets: [
     { id: "eclipse", values: { tilt: 16, angle: -28, size: 1, flow: 1, glow: 1 } },
@@ -73,7 +88,36 @@ export const PLANET: BuiltinScene = {
   ],
 };
 
-export const BUILTIN_SCENES: BuiltinScene[] = [PLANET];
+export const CUBE_ID = "builtin:cube";
+
+/** A puzzle cube that scrambles when shaken and solves itself (v0.14). */
+export const CUBE: BuiltinScene = {
+  id: CUBE_ID,
+  name: "puzzle_cube",
+  params: [
+    { key: "speed", label: "speed", min: 0.25, max: 4, step: 0.05, unit: "/s", default: 0.8 },
+    { key: "spin", label: "spin", min: 0, max: 40, step: 1, unit: "°/s", default: 10 },
+    { key: "glow", label: "glow", min: 0, max: 2, step: 0.05, unit: "", default: 1 },
+  ],
+  presets: [],
+  options: [
+    { key: "method", label: "solve", choices: ["human", "fast"], default: "human" },
+    { key: "style", label: "stickers", choices: ["classic", "grayscale", "neon"], default: "classic" },
+  ],
+  commands: ["scramble"],
+};
+
+export const BUILTIN_SCENES: BuiltinScene[] = [PLANET, CUBE];
+
+/** A built-in scene's choices and switches, defaults filled in. */
+export function sceneOptions(scene: BuiltinScene, s: SceneSettings | undefined): Record<string, string | boolean> {
+  const out: Record<string, string | boolean> = {};
+  for (const o of scene.options ?? []) {
+    const v = s?.options?.[o.key];
+    out[o.key] = o.choices ? (typeof v === "string" && o.choices.includes(v) ? v : o.default) : typeof v === "boolean" ? v : o.default;
+  }
+  return out;
+}
 
 export const isBuiltin = (id: string | null | undefined) => !!id && id.startsWith("builtin:");
 export const builtinScene = (id: string | null | undefined) => BUILTIN_SCENES.find((s) => s.id === id) ?? null;
@@ -124,6 +168,15 @@ export interface InteractiveSource extends Source {
   configure(s: SceneSettings | undefined): void;
   /** A setting's value right now (moved by motion), or null when it isn't moving. */
   live(key: string): number | null;
+  /** A left-drag moved this much (CSS px), while dragging. */
+  drag?(dx: number, dy: number): void;
+  /** True while the scene took over the drag (the cube being shaken): no camera glide after it. */
+  readonly shaking?: boolean;
+  /** A ./command from ./settings. */
+  command?(id: string): void;
+  /** Messages between the monitors' copies of this scene (main.ts passes them on). */
+  send?: ((msg: unknown) => void) | null;
+  receive?(msg: unknown): void;
 }
 
 export function isInteractive(src: Source | null | undefined): src is InteractiveSource {
@@ -206,6 +259,12 @@ const thumbs = new Map<string, string>();
 export async function builtinThumb(id: string): Promise<string | null> {
   const have = thumbs.get(id);
   if (have) return have;
+  if (id === CUBE_ID) {
+    const { cubeThumb } = await import("./cube/view");
+    const url = await cubeThumb();
+    if (url) thumbs.set(id, url);
+    return url;
+  }
   if (id !== PLANET_ID) return null;
   const canvas = document.createElement("canvas");
   canvas.width = 1280;

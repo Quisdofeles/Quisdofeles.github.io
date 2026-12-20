@@ -131,6 +131,17 @@ fn scene_camera(app: AppHandle, window: WebviewWindow, state: serde_json::Value)
     }
 }
 
+/// A built-in scene's message to its copies on the other monitors (v0.14: the cube's moves, so
+/// every screen shows the same cube).
+#[tauri::command]
+fn scene_event(app: AppHandle, window: WebviewWindow, msg: serde_json::Value) {
+    for label in app.webview_windows().into_keys() {
+        if label != window.label() {
+            let _ = app.emit_to(label.as_str(), "substrate:scene", &msg);
+        }
+    }
+}
+
 #[tauri::command]
 fn set_weather_wanted(window: WebviewWindow, state: tauri::State<AppState>, wanted: bool) {
     if let Ok(mut m) = state.weather_wanted.lock() {
@@ -362,6 +373,7 @@ pub fn run() {
             set_front,
             set_edit_mode,
             scene_camera,
+            scene_event,
             set_weather_wanted,
             nowplaying::set_now_playing_wanted,
             nowplaying::media_control,

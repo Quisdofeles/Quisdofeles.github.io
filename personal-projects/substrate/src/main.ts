@@ -292,6 +292,7 @@ class Wall {
     window.addEventListener("mousemove", (e) => this.onScenePointer(e));
     window.addEventListener("mouseup", (e) => e.button === 0 && this.endScenePress());
     await events.onCamera((s) => this.interactive()?.orbit?.follow(s));
+    await events.onSceneEvent((m) => this.interactive()?.receive?.(m));
 
     await events.onPaused((p) => this.renderer.setPaused(p));
     await events.onFront((f) => this.setFront(f));
@@ -372,6 +373,7 @@ class Wall {
     const ok = await this.viewport.show(source, layers, found ? this.fitFor(found.id) : "fill", plan);
     if (!ok && found) console.warn("[substrate] could not show", found.id);
     if (isInteractive(source) && source.orbit) source.orbit.onUserCamera = (c) => void api.sceneCamera(c);
+    if (isInteractive(source)) source.send = (m) => void api.sceneEvent(m);
     this.syncHook();
     for (const a of this.areas) a.hint.style.display = found ? "none" : "grid";
   }
@@ -434,12 +436,18 @@ class Wall {
       orbit.dragStart();
     }
     orbit.dragBy(dx, dy);
+    this.interactive()?.drag?.(dx, dy);
     p.x = e.clientX;
     p.y = e.clientY;
   }
 
   private endScenePress() {
-    if (this.press?.dragging) this.interactive()?.orbit?.dragEnd();
+    const src = this.interactive();
+    if (this.press?.dragging && src?.orbit) {
+      // A shake meant something to the scene (the cube scrambles): then no glide.
+      src.orbit.dragEnd();
+      if (src.shaking) src.orbit.stopGlide();
+    }
     this.press = null;
   }
 
@@ -668,6 +676,7 @@ class Wall {
           }
         },
         previewScene: (id, scene) => id === this.view().media && this.applyScene(scene),
+        sceneCommand: (id, cmd) => id === this.view().media && this.interactive()?.command?.(cmd),
         liveScene: (id, key) => (id === this.view().media ? (this.interactive()?.live(key) ?? null) : null),
         fit: (id) => this.fitFor(id),
         setFit: (id, fit) => this.setFit(id, fit),

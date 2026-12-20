@@ -25,6 +25,29 @@ uniform float uIn, uOut;
 uniform float uFlow;
 uniform float uTime;
 uniform float uGlow;
+uniform float uStars;
+uniform float uPx;
+
+float h3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+
+// Distant stars, fixed in the sky (they turn with the camera). Two layers: many faint, few bright.
+vec3 stars(vec3 rd) {
+  vec3 acc = vec3(0.0);
+  for (int l = 0; l < 2; l++) {
+    float S = l == 0 ? 90.0 : 34.0;
+    vec3 p = rd * S;
+    vec3 c = floor(p);
+    float h = h3(c + float(l) * 17.0);
+    if (h > (l == 0 ? 0.5 : 0.26)) continue;
+    vec3 sp = c + 0.5 + (vec3(h3(c + 3.1), h3(c + 7.7), h3(c + 13.3)) - 0.5) * 0.6;
+    float d = length(rd - normalize(sp)) / uPx; // in pixels
+    float b = (l == 0 ? 0.55 : 1.6) * (0.3 + 0.7 * h3(c + 21.0));
+    float tw = 0.75 + 0.25 * sin(uTime * (0.6 + 1.7 * h3(c + 5.0)) * 2.0 + h * 60.0);
+    vec3 tint = mix(vec3(1.0, 0.86, 0.72), vec3(0.78, 0.86, 1.0), h3(c + 9.0));
+    acc += tint * b * tw * (exp(-d * d * 0.9) + 0.06 * exp(-d * 0.6));
+  }
+  return acc * uStars;
+}
 
 float h1(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
 float h2(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -95,6 +118,7 @@ void main() {
   float dmin = length(ro - rd * b); // closest the ray gets to the planet's centre
 
   vec3 bg = vec3(0.010, 0.006, 0.005);
+  if (!hitS) bg += stars(rd);
   vec3 col = bg;
 
   // Glow around the planet (the eclipse rim), stronger on the side the light comes from.
@@ -219,6 +243,7 @@ void main() {
 }`;
 
 export interface PlanetParams {
+  stars?: number;
   tilt: number;
   angle: number;
   size: number;
@@ -294,6 +319,9 @@ export class PlanetRenderer {
         uOut: RING_IN + RING_SPAN * p.size,
         uTime: flowTime,
         uGlow: 0.55 + 0.45 * p.glow,
+        uStars: p.stars ?? 1,
+        // Angle of one pixel (stars stay one pixel wide at any size and zoom).
+        uPx: 1 / (FOCAL * 0.5 * h),
       },
       this.main,
     );

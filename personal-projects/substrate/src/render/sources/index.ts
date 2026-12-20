@@ -14,11 +14,13 @@ import { ImageSource } from "./image";
 import { SceneSource } from "./scene";
 import { ShaderSource } from "./shader";
 import { VideoSource, type LoopBlend } from "./video";
-import { PLANET_ID, PlanetSource, type SceneSettings } from "../scenes/builtin";
+import { CUBE_ID, PLANET_ID, PlanetSource, type SceneSettings } from "../scenes/builtin";
+import { CubeSource } from "../scenes/cube/source";
 
 export function createSource(item: MediaItem | null, onVideoEnd?: () => void, loopBlend?: LoopBlend, scene?: SceneSettings): Source {
   if (!item) return new EmptySource();
   if (item.id === PLANET_ID) return new PlanetSource(scene);
+  if (item.id === CUBE_ID) return new CubeSource(scene);
   const url = mediaUrl(item);
   switch (item.kind) {
     case "image":

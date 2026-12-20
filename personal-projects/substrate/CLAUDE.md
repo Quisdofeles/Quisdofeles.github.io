@@ -134,6 +134,30 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   scene) and [planet]: presets, two sliders a line with motion [~], and ONE motion line for
   the chosen setting (the panel never grows). Sliders preview live, save on release.
 - Cost (2×2560×1440, RTX 5070): ~5.5% GPU, 60 fps both screens; heaviest stack 10.2%.
+- v0.14: distant stars behind the planet (`stars` setting, 0 = none; user asked).
+
+## Built-in puzzle cube (v0.14, user asked)
+
+- `scenes/cube/`: model.ts (cubie model, Kociemba conventions, matches cubejs), human.ts
+  (layer-by-layer: cross on the white D side, corners with R U R' U', middle inserts, then
+  yellow cross / edges / corners / R' D' R D x2), solver.worker.ts ("fast" = cubejs, MIT,
+  Kociemba two-phase, ~22 moves; "human" ~120), view.ts (Three.js, own canvas), source.ts.
+- Always solves from the real state, never the scramble backwards. It scrambles ONLY when
+  shaken (user asked; no auto-scramble, no rescramble timer): 4 quick direction changes in a
+  drag (strokes > 45px, < 450ms apart, `source.ts → Swing`) = 14 moves, each more back-and-forth
+  +3 (cap 30); or ./scramble. A calm drag only turns the view, a quick click does nothing
+  (controls stay on the side button, user's rule). Solving starts 3s after the scramble ends;
+  dragging never holds it up or pauses it (user asked). Unhurried: speed default 0.8 moves/s,
+  each move = a turn (72% of the beat) + a short rest.
+- Look: a soft halo of each sticker's own colour (`glow` setting): stickers drawn flat at
+  quarter size, blurred, added screen-like so the colours don't wash out. NOT a brightness
+  bloom (user: "way too bright"; it blew out the lit side). +2.3% GPU. Camera at 10.5 so the
+  cube fills more of the screen.
+- Both screens show the same cube: window `wall-N-0` leads (timeline, solver) and sends each
+  move (`scene_event` → `substrate:scene`); others play them, ask for the state on start,
+  and send shakes/./scramble to the leader.
+- Draws nothing when still (spin 0, solved): 0 fps. Cost: ~9% GPU solving, both screens.
+- Name is "puzzle_cube" (not the trademark).
 
 ## What's shared and what's per monitor
 
