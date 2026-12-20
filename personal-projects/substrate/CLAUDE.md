@@ -165,6 +165,11 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - Draws nothing when still (spin 0, solved): 0 fps. Cost: ~9% GPU solving, both screens.
 - Name is "puzzle_cube" (not the trademark).
 
+## Removed: logo spin scene (user's decision, v0.16 work)
+
+- A built-in logo spin (an SVG extruded in 9 materials) was built and dropped before release:
+  the user didn't like it and doesn't want a logo in the app. Don't bring it back unless asked.
+
 ## What's shared and what's per monitor
 
 - Shared by all monitors: the media and the running presentation (`ui.monitors.all`).
