@@ -1,5 +1,5 @@
 // A resolution ramp: the image resolves from huge cells down to fine ones, through a grid
-// effect (ascii_ramp: ASCII characters, matrix_ramp: matrix shapes). As an exit it plays
+// effect (ascii_ramp: ASCII characters, matrix_ramp: matrix shapes, dither_ramp: dither dots). As an exit it plays
 // backwards: fine → coarse.
 //
 // If the wallpaper's own effect has a layer of that effect, the ramp animates THAT layer's
@@ -46,8 +46,13 @@ export function rampTransition(o: {
   id: string;
   name: string;
   order: number;
-  /** The grid effect it runs (its size setting is cell_size). */
+  /** The grid effect it runs. */
   effect: string;
+  /** That effect's size setting (default cell_size; dither: scale). */
+  sizeKey?: string;
+  /** start_cell default, and end_cell's range and default (CSS px). */
+  start?: number;
+  end?: { min: number; max: number; default: number };
   /** Extra settings, passed to its own pass (e.g. matrix_ramp's shape). */
   params?: ParamDef[];
   own?: (params: Params) => Params;
@@ -59,13 +64,16 @@ export function rampTransition(o: {
     kind: "resolve",
     duration: 1400,
     params: [
-      { key: "start_cell", type: "range", min: 8, max: 240, step: 1, default: 96, unit: "px" },
-      { key: "end_cell", type: "range", min: 3, max: 40, step: 1, default: 8, unit: "px" },
+      { key: "start_cell", type: "range", min: 8, max: 240, step: 1, default: o.start ?? 96, unit: "px" },
+      { key: "end_cell", type: "range", min: o.end?.min ?? 3, max: o.end?.max ?? 40, step: 1, default: o.end?.default ?? 8, unit: "px" },
       { key: "step_mode", type: "select", options: [...MODES], default: "smooth" },
       ...(o.params ?? []),
     ],
     create(gl) {
       const def = findEffect(o.effect)!;
+      const key = o.sizeKey ?? "cell_size";
+      const startDefault = o.start ?? 96;
+      const endDefault = o.end?.default ?? 8;
       const pass = def.create(gl);
       const mix = new FullscreenPass(gl, MIX);
       const copy = new FullscreenPass(gl, COPY);
@@ -77,9 +85,9 @@ export function rampTransition(o: {
         animate(own, p, params) {
           const top = topLayer(own, o.effect);
           if (!top) return null;
-          const target = num(withDefaults(def, top.params), "cell_size", 8);
-          const cs = cellAt(num(params, "start_cell", 96), target, p, stepped(params));
-          return new Map([[top.id, { cell_size: cs }]]);
+          const target = num(withDefaults(def, top.params), key, endDefault);
+          const cs = cellAt(num(params, "start_cell", startDefault), target, p, stepped(params));
+          return new Map([[top.id, { [key]: cs }]]);
         },
         render(g, ctx, params, ownCarries) {
           if (ownCarries) {
@@ -87,7 +95,7 @@ export function rampTransition(o: {
             copy.draw(g, { u_input: ctx.input }, {}, ctx.output);
             return;
           }
-          const cs = cellAt(num(params, "start_cell", 96), num(params, "end_cell", 8), ctx.p, stepped(params));
+          const cs = cellAt(num(params, "start_cell", startDefault), num(params, "end_cell", endDefault), ctx.p, stepped(params));
           out = ensureTarget(g, out, ctx.output.width, ctx.output.height);
           pass.render(
             g,
@@ -99,7 +107,7 @@ export function rampTransition(o: {
               temp: (i, w, h) => (temps[i] = ensureTarget(g, temps[i] ?? null, Math.max(1, w), Math.max(1, h))),
               invalidate: () => {},
             },
-            { ...withDefaults(def, o.own?.(params) ?? {}), cell_size: cs },
+            { ...withDefaults(def, o.own?.(params) ?? {}), [key]: cs },
           );
           // Hand over to the plain image over the last stretch.
           const k = Math.min(1, Math.max(0, (ctx.p - 0.82) / 0.18));

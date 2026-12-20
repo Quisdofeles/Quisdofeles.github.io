@@ -236,16 +236,18 @@ class Wall {
     await api.saveUi("flags", "transitionsSeeded", true);
   }
 
-  /** v0.11: matrix_ramp joined the starters: added once for settings seeded before it. */
-  private async seedMatrixRamp() {
-    if (this.config.flags.matrixRampSeeded) return;
-    const p = starterTransitions().find((t) => t.id === "starter_t_matrix_ramp");
-    if (p && !this.config.transitions[p.id]) {
-      this.config.transitions[p.id] = p;
-      await api.saveUi("transitions", p.id, p);
+/** Starters added after the first seeding (matrix_ramp v0.11, dither_ramp v0.11.2): each once. */
+  private async seedLaterStarters() {
+    for (const [flag, id] of [["matrixRampSeeded", "starter_t_matrix_ramp"], ["ditherRampSeeded", "starter_t_dither_ramp"]] as const) {
+      if (this.config.flags[flag]) continue;
+      const p = starterTransitions().find((t) => t.id === id);
+      if (p && !this.config.transitions[p.id]) {
+        this.config.transitions[p.id] = p;
+        await api.saveUi("transitions", p.id, p);
+      }
+      this.config.flags[flag] = true;
+      await api.saveUi("flags", flag, true);
     }
-    this.config.flags.matrixRampSeeded = true;
-    await api.saveUi("flags", "matrixRampSeeded", true);
   }
 
   async start() {
@@ -255,7 +257,7 @@ class Wall {
     await this.seedTransitions();
     await this.migrateMatrix();
     await this.seedMotionPresets();
-    await this.seedMatrixRamp();
+    await this.seedLaterStarters();
     await this.migrateEffects();
 
     // The media fills the whole window (full bleed, under the taskbar too, like any wallpaper);

@@ -162,11 +162,12 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   params, and optional `animate` (moves a wallpaper effect setting from a value to its own).
   Written as an entrance; an exit plays it backwards. Kinds: reveal (black → shown) and resolve
   (changes the look; a preset with no reveal at 0 gets a short auto fade from black).
-- ascii_ramp / matrix_ramp (`ramp.ts`): animate the wallpaper's own ASCII / matrix cell size
-  if it has one, else run their own pass (matrix_ramp has a shape setting) and fade to the
-  image (user's choice).
+- ascii_ramp / matrix_ramp / dither_ramp (`ramp.ts`): animate the wallpaper's own ASCII /
+  matrix cell size or dither scale if it has one, else run their own pass (matrix_ramp has a
+  shape setting, dither_ramp pattern + colors) and fade to the image (user's choice).
 - Adding a transition = one file in `fx/` (`lib.ts → shaderFx`). Starters (user's list, ONLY
-  these): ascii_ramp, matrix_ramp (v0.11, user asked; `flags.matrixRampSeeded`), glitch_slice,
+  these): ascii_ramp, matrix_ramp (v0.11, user asked; `flags.matrixRampSeeded`), dither_ramp
+  (v0.11.2, user asked; `flags.ditherRampSeeded`), glitch_slice,
   noise_dissolve, scan_wipe, crossfade, hard_cut, seeded once (`flags.transitionsSeeded`). `./transitions` + editor mirror ./effects + mixer (editor in front).
 
 ## Modules (`src/modules/`)
