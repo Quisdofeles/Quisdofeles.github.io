@@ -441,6 +441,14 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 .ws-strip { padding: 0 8px; }
 .ws-nav { flex: none; display: flex; gap: 10px; }
 .ws-val { min-width: 4ch; text-align: center; }
+/* [planet]: two sliders a line, each with its value and motion toggle [~]. */
+.ws-row.ws-sliders { align-items: center; }
+.ws-slider { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.ws-slider .slider { flex: 1 1 auto; min-width: 60px; }
+.ws-slider .ws-val { flex: none; min-width: 6ch; }
+.ws-slider .cmd.on, .ws-slider .cmd.on .sym { color: var(--ink); }
+.ws-sliders > .ws-sub { flex: none; color: var(--ink-sym); margin-left: 18px; }
+.ws-dim, .ws-dim .sym, .ws-dim .word { color: var(--ink-sym); }
 
 /* Folder (presentation) cards: a few items stacked like a deck. */
 .switcher .card.folder { background: transparent; overflow: visible; }

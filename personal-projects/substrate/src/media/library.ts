@@ -21,7 +21,7 @@ export function subtitle(item: MediaItem): string {
     case "shader":
       return "// shader | live";
     case "scene":
-      return "// 3d_scene | live";
+      return item.builtin ? "// 3d_scene | built_in | drag to turn" : "// 3d_scene | live";
     case "folder":
       return `// presentation | ${item.size} item${item.size === 1 ? "" : "s"}`;
   }

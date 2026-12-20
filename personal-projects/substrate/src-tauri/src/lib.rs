@@ -120,6 +120,17 @@ fn set_edit_mode(window: WebviewWindow, on: bool) {
     }
 }
 
+/// A 3D scene's camera, live while it's dragged (v0.13): every other wallpaper window follows,
+/// so the scene looks the same on every monitor.
+#[tauri::command]
+fn scene_camera(app: AppHandle, window: WebviewWindow, state: serde_json::Value) {
+    for label in app.webview_windows().into_keys() {
+        if label != window.label() {
+            let _ = app.emit_to(label.as_str(), "substrate:camera", &state);
+        }
+    }
+}
+
 #[tauri::command]
 fn set_weather_wanted(window: WebviewWindow, state: tauri::State<AppState>, wanted: bool) {
     if let Ok(mut m) = state.weather_wanted.lock() {
@@ -350,6 +361,7 @@ pub fn run() {
             set_app_metrics_wanted,
             set_front,
             set_edit_mode,
+            scene_camera,
             set_weather_wanted,
             nowplaying::set_now_playing_wanted,
             nowplaying::media_control,

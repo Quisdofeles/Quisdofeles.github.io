@@ -5,7 +5,8 @@
 //  shader — .glsl/.frag in Shadertoy style: `void mainImage(out vec4 fragColor, in vec2 fragCoord)`
 //           with iResolution, iTime, iTimeDelta, iFrame, iMouse.
 //  scene  — .js module: `export default function ({ canvas, THREE, width, height }) {
-//             return { render(time, dt), resize(w, h), dispose() } }`
+//             return { render(time, dt, view), resize(w, h), dispose(), interactive } }`
+//           or a built-in scene (render/scenes/builtin.ts, ids "builtin:...").
 import { mediaUrl, type MediaItem } from "../../bridge";
 import type { Source } from "../types";
 import { EmptySource } from "./empty";
@@ -13,9 +14,11 @@ import { ImageSource } from "./image";
 import { SceneSource } from "./scene";
 import { ShaderSource } from "./shader";
 import { VideoSource, type LoopBlend } from "./video";
+import { PLANET_ID, PlanetSource, type SceneSettings } from "../scenes/builtin";
 
-export function createSource(item: MediaItem | null, onVideoEnd?: () => void, loopBlend?: LoopBlend): Source {
+export function createSource(item: MediaItem | null, onVideoEnd?: () => void, loopBlend?: LoopBlend, scene?: SceneSettings): Source {
   if (!item) return new EmptySource();
+  if (item.id === PLANET_ID) return new PlanetSource(scene);
   const url = mediaUrl(item);
   switch (item.kind) {
     case "image":
@@ -25,7 +28,7 @@ export function createSource(item: MediaItem | null, onVideoEnd?: () => void, lo
     case "shader":
       return new ShaderSource(url);
     case "scene":
-      return new SceneSource(url);
+      return new SceneSource(url, scene);
     default:
       return new EmptySource(); // a folder is never shown itself
   }

@@ -18,6 +18,10 @@
 // > confirm_delete) removes the file to the Recycle Bin.
 import { api, fileUrl, mediaUrl, type MediaItem } from "../bridge";
 import { makeThumb, subtitle } from "../media/library";
+import { builtinThumb } from "../render/scenes/builtin";
+
+/** A thumbnail on disk, or one drawn in the page (built-in scenes: a blob: url). */
+const thumbSrc = (t: string) => (/^(blob|data):/.test(t) ? t : fileUrl(t));
 import type { Rect } from "../modules/layout";
 import { cmd, setTerm, term, termHtml } from "./term";
 import { DEFAULT_CYCLE, WallpaperSettingsPanel, cycleLabel, type SettingsHost } from "./wallpaper_settings";
@@ -168,13 +172,13 @@ export class Switcher {
       const thumbs = this.inside(item.name).filter((m) => m.thumb).slice(0, 3);
       card.classList.add("folder");
       card.innerHTML = thumbs.length
-        ? thumbs.map((m, i) => `<img class="stack s${i}" src="${fileUrl(m.thumb!)}" alt="">`).reverse().join("")
+        ? thumbs.map((m, i) => `<img class="stack s${i}" src="${thumbSrc(m.thumb!)}" alt="">`).reverse().join("")
         : `<div class="placeholder"><span class="t">${termHtml("// empty_folder")}</span></div>`;
       card.insertAdjacentHTML("beforeend", `<div class="folder-tag t">${termHtml(`// presentation [${item.size}]`)}</div>`);
       return;
     }
     if (item.thumb) {
-      card.innerHTML = `<img src="${fileUrl(item.thumb)}" alt="">`;
+      card.innerHTML = `<img src="${thumbSrc(item.thumb)}" alt="">`;
     } else {
       card.innerHTML = `<div class="placeholder"><span class="t">${termHtml(`// ${item.kind}`)}</span></div>`;
     }
@@ -195,8 +199,8 @@ export class Switcher {
         if (made) this.fillCard(this.cards[i], item);
         continue;
       }
-      if (item.thumb || item.kind === "scene") continue;
-      const thumb = await makeThumb(item);
+      if (item.thumb || (item.kind === "scene" && !item.builtin)) continue;
+      const thumb = item.builtin ? await builtinThumb(item.id) : await makeThumb(item);
       if (thumb) {
         item.thumb = thumb;
         if (i !== this.index || item.kind !== "video") this.fillCard(this.cards[i], item);
@@ -347,7 +351,7 @@ export class Switcher {
       button("./delete", false, ask);
     } else if (this.browsing) {
       button("./remove", false, ask);
-    } else {
+    } else if (!item.builtin) {
       button(this.addTo ? "> add_to" : "./add_to", !!this.addTo, () => {
         if (this.addTo) this.closeAddTo();
         else this.openAddTo(item);

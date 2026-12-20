@@ -5,6 +5,8 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Preset } from "./render/effects/types";
 import type { TransitionPreset } from "./render/transitions/types";
 import type { MediaKind } from "./render/types";
+import { builtinMedia, type SceneSettings } from "./render/scenes/builtin";
+import type { CameraState } from "./render/scenes/orbit";
 
 export interface MonitorArea {
   key: string;
@@ -34,6 +36,8 @@ export interface MediaItem {
   meta: { duration?: number; width?: number; height?: number } | null;
   /** The presentation folder this item is in (null: top level). */
   folder: string | null;
+  /** Comes with the app (render/scenes/builtin.ts): no file, can't be deleted. */
+  builtin?: boolean;
 }
 
 export interface Metrics {
@@ -114,6 +118,8 @@ export interface WallpaperSettings {
   overlap?: number;
   /** Videos: crossfade the last `length` seconds into the start, so imperfect loops look smooth. */
   loopBlend?: { on: boolean; length: number };
+  /** 3D scenes: camera (auto-rotate, glide, zoom limits); built-in scenes: their own settings. */
+  scene?: SceneSettings;
 }
 
 export const CYCLE_PRESETS = [30, 60, 300, 900, 3600] as const;
@@ -223,6 +229,8 @@ export const api = {
   setFront: (front: boolean) => invoke("set_front", { front }),
   /** Module edit mode: drags on this wallpaper go to the page instead of Explorer. */
   setEditMode: (on: boolean) => invoke("set_edit_mode", { on }),
+  /** This window's 3D scene camera moved by the user: the other monitors follow. */
+  sceneCamera: (state: CameraState) => invoke("scene_camera", { state }),
   setWeatherWanted: (wanted: boolean) => invoke("set_weather_wanted", { wanted }),
   getWeather: () => invoke<Weather | null>("get_weather"),
   setNowPlayingWanted: (wanted: boolean) => invoke("set_now_playing_wanted", { wanted }),
@@ -233,7 +241,8 @@ export const api = {
   setAppMetricsWanted: (wanted: boolean) => invoke("set_app_metrics_wanted", { wanted }),
   enableCpuTemp: () => invoke<boolean>("enable_cpu_temp"),
   /** Every media file, each folder (kind "folder") and the files in folders. */
-  listMedia: () => invoke<MediaItem[]>("list_media"),
+  /** The media folder, then the built-in scenes. */
+  listMedia: async () => [...(await invoke<MediaItem[]>("list_media")), ...builtinMedia()],
   /** The presentation's current video reached its end (videoToEnd). */
   videoEnded: (media: string) => invoke("presentation_video_ended", { media }),
   /** File picker: copies into the media folder, or into a presentation folder. */
@@ -263,6 +272,9 @@ export const events = {
   /** The pointer over bare desktop, from the app (physical px in this window): see ui/pointer.ts. */
   onPointer: (cb: (p: PointerEvent_) => void) =>
     getCurrentWebviewWindow().listen<PointerEvent_>("substrate:pointer", (e) => cb(e.payload)),
+  /** Another monitor moved the 3D scene's camera (live while it's dragged). */
+  onCamera: (cb: (s: CameraState) => void) =>
+    getCurrentWebviewWindow().listen<CameraState>("substrate:camera", (e) => cb(e.payload)),
   onFront: (cb: (front: boolean) => void) =>
     getCurrentWebviewWindow().listen<boolean>("substrate:front", (e) => cb(e.payload)),
   /** A side mouse button (back / forward) on the bare desktop, forwarded by the app (physical px in this window). */

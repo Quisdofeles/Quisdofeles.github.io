@@ -19,6 +19,7 @@ import type { Layer, Preset } from "./render/effects/types";
 import { createContext } from "./render/gl";
 import { createSource } from "./render/sources";
 import { VideoSource, type LoopBlend } from "./render/sources/video";
+import { isInteractive, type InteractiveSource, type SceneSettings } from "./render/scenes/builtin";
 import { DEFAULT_LOOP_BLEND } from "./ui/wallpaper_settings";
 import { EffectsLibrary, ModulesLibrary, TransitionsLibrary } from "./ui/libraries";
 import { TransitionEditor } from "./ui/transition_editor";
@@ -43,6 +44,9 @@ const SIDE_BUTTONS = [3, 4];
 for (const t of ["mousedown", "mouseup", "auxclick"] as const)
   window.addEventListener(t, (e) => (e.button === 1 || SIDE_BUTTONS.includes(e.button)) && e.preventDefault());
 window.addEventListener("contextmenu", (e) => e.preventDefault());
+
+/** Px a left press on a 3D scene must move before it turns the view (a quick click does nothing). */
+const DRAG_START = 6;
 
 /** Settings key of the one setup all monitors share. */
 const SHARED = "all";
@@ -83,6 +87,13 @@ class Wall {
   private typing = false;
   /** What this window is showing, to notice changes made on another monitor. */
   private shown = { media: null as string | null, effect: "", layers: "" };
+  /** Module edit mode on this window (the drag hook is also on while a 3D scene shows). */
+  private editingModules = false;
+  private hooked = false;
+  /** A left press on bare desktop over a 3D scene: turns it once it moves past DRAG_START px. */
+  private press: { x: number; y: number; dragging: boolean } | null = null;
+  /** The scene settings on screen (to notice changes from ./settings or another monitor). */
+  private sceneLook = "";
 
   constructor(private info: WallInfo) {
     this.renderer = new Renderer(canvas, createContext(canvas));
@@ -277,6 +288,11 @@ class Wall {
       if (this.viewport.current?.source.kind === "shader") this.renderer.requestFrame();
     });
 
+    // 3D scenes: left-drag turns the view, the wheel zooms (bare desktop only), every monitor alike.
+    window.addEventListener("mousemove", (e) => this.onScenePointer(e));
+    window.addEventListener("mouseup", (e) => e.button === 0 && this.endScenePress());
+    await events.onCamera((s) => this.interactive()?.orbit?.follow(s));
+
     await events.onPaused((p) => this.renderer.setPaused(p));
     await events.onFront((f) => this.setFront(f));
     await pointer.listen();
@@ -316,6 +332,7 @@ class Wall {
     // While the mixer is open it owns the effect on this window.
     if (!this.mixer) this.applyEffect();
     this.applyLoopBlend();
+    this.applyScene();
     for (const a of this.areas) {
       const saved = this.config.modules[a.key];
       if (saved && JSON.stringify(saved) !== JSON.stringify(a.modules.placed)) a.modules.setLayout(saved);
@@ -348,8 +365,14 @@ class Wall {
       if (found && now.media === found.id && now.presentation && this.config.presentations[now.presentation]?.videoToEnd)
         void api.videoEnded(found.id);
     };
-    const ok = await this.viewport.show(createSource(found, onEnd, this.loopBlendOf(found?.id)), layers, found ? this.fitFor(found.id) : "fill", plan);
+    const scene = this.wallpaper(found?.id).scene;
+    this.sceneLook = JSON.stringify(scene ?? {});
+    this.press = null;
+    const source = createSource(found, onEnd, this.loopBlendOf(found?.id), scene);
+    const ok = await this.viewport.show(source, layers, found ? this.fitFor(found.id) : "fill", plan);
     if (!ok && found) console.warn("[substrate] could not show", found.id);
+    if (isInteractive(source) && source.orbit) source.orbit.onUserCamera = (c) => void api.sceneCamera(c);
+    this.syncHook();
     for (const a of this.areas) a.hint.style.display = found ? "none" : "grid";
   }
 
@@ -363,6 +386,68 @@ class Wall {
   private applyLoopBlend() {
     const src = this.viewport.current?.source;
     if (src instanceof VideoSource) src.setLoopBlend(this.loopBlendOf(this.view().media));
+  }
+
+  /** The interactive 3D scene on screen (null when the wallpaper isn't one). */
+  private interactive(): InteractiveSource | null {
+    const src = this.viewport.current?.source;
+    return isInteractive(src) ? src : null;
+  }
+
+  /** Scene settings changed (here, or saved on another monitor): the scene follows live. */
+  private applyScene(preview?: SceneSettings) {
+    const src = this.interactive();
+    if (!src) return;
+    const next = preview ?? this.wallpaper(this.view().media).scene;
+    const json = JSON.stringify(next ?? {});
+    if (json === this.sceneLook) return;
+    this.sceneLook = json;
+    src.configure(next);
+  }
+
+  /** The low-level mouse hook (Rust) takes left drags on bare desktop from Explorer: while
+   *  arranging modules, and while an interactive 3D scene is the wallpaper (turning it).
+   *  Icons keep working: only bare desktop is taken (and no right-click menu there). */
+  private syncHook() {
+    const want = this.editingModules || !!this.interactive();
+    if (want === this.hooked) return;
+    this.hooked = want;
+    void api.setEditMode(want);
+  }
+
+  /** Left press on bare desktop (nothing of ours under it) while a 3D scene shows. */
+  private onScenePress(area: Area, e: MouseEvent) {
+    if (e.button !== 0 || e.target !== area.el || this.editingModules || this.panel || this.mixer || this.tEditor) return;
+    if (!this.interactive()) return;
+    this.press = { x: e.clientX, y: e.clientY, dragging: false };
+  }
+
+  private onScenePointer(e: MouseEvent) {
+    const p = this.press;
+    const orbit = this.interactive()?.orbit;
+    if (!p || !orbit) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    if (!p.dragging) {
+      if (Math.hypot(dx, dy) < DRAG_START) return;
+      p.dragging = true;
+      orbit.dragStart();
+    }
+    orbit.dragBy(dx, dy);
+    p.x = e.clientX;
+    p.y = e.clientY;
+  }
+
+  private endScenePress() {
+    if (this.press?.dragging) this.interactive()?.orbit?.dragEnd();
+    this.press = null;
+  }
+
+  private onSceneWheel(area: Area, e: WheelEvent) {
+    if (e.target !== area.el || this.editingModules || this.panel || this.mixer || this.tEditor) return;
+    const orbit = this.interactive()?.orbit;
+    if (!orbit || !e.deltaY) return;
+    orbit.zoomBy(-Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 120)));
   }
 
   /** Put the saved preset on the wallpaper (live, no reload) if it changed. */
@@ -453,7 +538,9 @@ class Wall {
     // click directly), same thing as the forwarded event.
     el.addEventListener("mousedown", (e) => {
       if (SIDE_BUTTONS.includes(e.button)) this.summon(e.clientX, e.clientY);
+      else this.onScenePress(area, e);
     });
+    el.addEventListener("wheel", (e) => this.onSceneWheel(area, e));
     this.areas.push(area);
   }
 
@@ -577,8 +664,11 @@ class Wall {
           if (id === this.view().media) {
             this.applyEffect();
             this.applyLoopBlend();
+            this.applyScene();
           }
         },
+        previewScene: (id, scene) => id === this.view().media && this.applyScene(scene),
+        liveScene: (id, key) => (id === this.view().media ? (this.interactive()?.live(key) ?? null) : null),
         fit: (id) => this.fitFor(id),
         setFit: (id, fit) => this.setFit(id, fit),
         presentation: (folder) => this.config.presentations[folder] ?? {},
@@ -765,7 +855,8 @@ class Wall {
   private openModules(area: Area) {
     area.modules.setEditing(true);
     area.el.classList.add("editing");
-    void api.setEditMode(true);
+    this.editingModules = true;
+    this.syncHook();
     // The library takes the bottom of the screen: the control card steps aside.
     area.pill.setSuppressed(true);
     const lib = new ModulesLibrary(area.el, {
@@ -782,7 +873,8 @@ class Wall {
         area.pill.hide();
         area.modules.setEditing(false);
         area.el.classList.remove("editing");
-        void api.setEditMode(false);
+        this.editingModules = false;
+        this.syncHook();
         if (this.panel === panel) this.setPanel(null);
       },
     });

@@ -1,6 +1,6 @@
 # Substrate:.
 
-A live wallpaper for Windows, built with Tauri 2. It sits behind the desktop icons on every monitor, plays images, videos, GLSL shaders and Three.js scenes through a WebGL2 pipeline, and you control it by clicking directly on the wallpaper.
+A live wallpaper for Windows, built with Tauri 2. It sits behind the desktop icons on every monitor, plays images, videos, GLSL shaders and Three.js scenes (plus a built-in ringed planet you can turn with the mouse) through a WebGL2 pipeline, and you control it by clicking directly on the wallpaper.
 
 ## Using it
 
@@ -21,6 +21,7 @@ A live wallpaper for Windows, built with Tauri 2. It sits behind the desktop ico
 | `src/main.ts` | One wallpaper window: pill, panels, mixer, modules, per-wallpaper settings, presentations, Stretch spanning. |
 | `src/render/` | WebGL2 pipeline: source → fit → effect passes → transition → screen (`compositor.ts`). |
 | `src/render/sources/` | Image, video, shader (Shadertoy-style `mainImage`) and scene (JS module) sources. |
+| `src/render/scenes/` | Interactive 3D: the orbit camera (drag, wheel, glide, auto-rotate), built-in scenes and the ringed planet. |
 | `src/render/effects/` | Effect layers (one file per effect in `fx/`), the layer stack and blend pass. Presets in `src/effects/`. |
 | `src/render/transitions/` | Transitions (one file per transition in `fx/`), the preset player and effect-setting animation. Presets in `src/transitions/`. |
 | `src/ui/` | Design system (styles.css, term.ts), pill, libraries, mixer, transition editor, media carousel and its settings panel, pointer. |

@@ -114,6 +114,27 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   ended), plus no Explorer right-click menu over bare desktop while the hook is on (module
   edit mode), and clicks pass through while a popup menu is open.
 
+## Interactive 3D scenes + built-in planet (v0.13, user asked; still no model import)
+
+- `render/scenes/orbit.ts → Orbit`: the camera of an interactive scene. Left-drag on bare
+  desktop turns it (past 6px; a quick click does nothing), the wheel zooms within
+  [view] min/max, it glides after letting go, optional auto-rotate after 3s idle (off by
+  default), worked out from Date.now so both monitors spin in step. Both screens turn
+  together (user's choice): the touched window sends `scene_camera` (lib.rs) → others follow.
+- The LL hook is on while an interactive scene shows (`main.ts → syncHook`), so no Explorer
+  selection box or right-click menu over bare desktop then. Only 3D scenes take left/right
+  clicks (user's rule); NOTHING new on the side buttons (they stay carousel only).
+- JS scenes opt in: return `interactive: true`; `render(time, dt, view)` gets {yaw, pitch, zoom}.
+- Built-in scenes (`render/scenes/builtin.ts`): ids `builtin:...` (a colon can't be in a
+  file name), appended to `api.listMedia()`, thumbnail drawn in the page, no ./delete or
+  ./add_to. The ringed planet (`planet.ts`): analytic ray vs sphere + ring plane in one
+  shader, plus a quarter-size glow pass. The user's reference was an artist's piece
+  (@patternflow.work): it's an original planet in that style, NOT a copy. User approved the look.
+- Settings in `ui.wallpapers[id].scene` {view, params, motion}. ./settings tabs [view] (any
+  scene) and [planet]: presets, two sliders a line with motion [~], and ONE motion line for
+  the chosen setting (the panel never grows). Sliders preview live, save on release.
+- Cost (2×2560×1440, RTX 5070): ~5.5% GPU, 60 fps both screens; heaviest stack 10.2%.
+
 ## What's shared and what's per monitor
 
 - Shared by all monitors: the media and the running presentation (`ui.monitors.all`).
