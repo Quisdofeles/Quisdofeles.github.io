@@ -11,8 +11,11 @@ use tauri::{AppHandle, Manager};
 pub enum FullscreenPause {
     /// Pause every monitor (no GPU use at all while gaming).
     AllMonitors,
-    /// Pause only the monitor(s) covered by the fullscreen app.
-    ThatMonitor,
+    /// Pause only when EVERY monitor is covered: while any wallpaper is visible all of them
+    /// keep playing, so videos stay in step across screens (user's rule, v0.12.2). Older
+    /// files saying "that-monitor" (per-screen pause, v0.12.0) read as this.
+    #[serde(alias = "that-monitor")]
+    AllCovered,
     /// Keep rendering.
     Never,
 }
@@ -23,8 +26,8 @@ pub struct Settings {
     /// Paused by the user from the tray.
     pub paused: bool,
     pub fullscreen_pause: FullscreenPause,
-    /// v0.12: the default became ThatMonitor (user asked: each screen runs on its own, only the
-    /// one under a fullscreen app pauses); an older AllMonitors is switched over once.
+    /// v0.12: the default became AllCovered (screens stay in step; they pause together only
+    /// when every one is covered); an older AllMonitors is switched over once.
     /// (Missing in older files = false, so they are switched over.)
     #[serde(default)]
     pub pause_per_monitor: bool,
@@ -42,7 +45,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             paused: false,
-            fullscreen_pause: FullscreenPause::ThatMonitor,
+            fullscreen_pause: FullscreenPause::AllCovered,
             pause_per_monitor: true,
             first_run_done: false,
             span: false,
@@ -62,7 +65,7 @@ pub fn load(app: &AppHandle) -> Settings {
         .unwrap_or_default();
     if !s.pause_per_monitor {
         if s.fullscreen_pause == FullscreenPause::AllMonitors {
-            s.fullscreen_pause = FullscreenPause::ThatMonitor;
+            s.fullscreen_pause = FullscreenPause::AllCovered;
         }
         s.pause_per_monitor = true;
         save(app, &s);

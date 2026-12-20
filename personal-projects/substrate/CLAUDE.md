@@ -109,7 +109,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - v0.12.0 had .glb/.gltf model wallpapers (viewer, orbit, [model] settings tab). The user had
   them removed completely in v0.12.1: don't bring 3D models back unless they ask. The code is
   in git history (commit 113f287) if they ever do. JS scenes (.js/.mjs) are unrelated and stay.
-- Kept from that round: per-monitor fullscreen pause (below) and the LL hook's self-repair
+- Kept from that round: the LL hook's self-repair
   (`input.rs → heal_hook`: Windows silently drops a slow hook; it is put back and a stuck drag
   ended), plus no Explorer right-click menu over bare desktop while the hook is on (module
   edit mode), and clicks pass through while a popup menu is open.
@@ -123,9 +123,10 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - Per presentation (folder): `ui.presentations[folder]` {transition, interval s, order, videoToEnd}.
 - Per monitor: module layout (`ui.modules[<monitor key>]`, never `span:` keys).
 - Stretch fit spans one window across all monitors; the effect is then one image.
-- Fullscreen pause is per monitor by default since v0.12 (user: only the screen under a fullscreen
-  app pauses, the others keep running); older "all monitors" settings were switched once
-  (`settings.rs → pause_per_monitor`).
+- Fullscreen pause: every screen pauses together or none does (user's rule, v0.12.2). Default
+  "Pause when every screen is covered" (`FullscreenPause::AllCovered`): while any wallpaper is
+  visible all keep playing, so videos stay in step across screens. Never pause one screen
+  alone: separate video players would drift apart. v0.12.0's per-screen setting reads as this.
 
 ## Effects (`src/render/effects/`)
 

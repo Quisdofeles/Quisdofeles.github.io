@@ -211,7 +211,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let front = MenuItem::with_id(app, "front", "Bring to front  (Ctrl+Alt+Space)", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause", true, None::<&str>)?;
     let mode_all = CheckMenuItem::with_id(app, "mode-all", "Pause all monitors", true, false, None::<&str>)?;
-    let mode_one = CheckMenuItem::with_id(app, "mode-one", "Pause only that monitor", true, false, None::<&str>)?;
+    let mode_one = CheckMenuItem::with_id(app, "mode-one", "Pause when every screen is covered", true, false, None::<&str>)?;
     let mode_never = CheckMenuItem::with_id(app, "mode-never", "Keep running", true, false, None::<&str>)?;
     let modes = Submenu::with_items(app, "When a game is fullscreen", true, &[&mode_all, &mode_one, &mode_never])?;
     let ring = CheckMenuItem::with_id(app, "ring", "Light ring around the screen", true, false, None::<&str>)?;
@@ -245,7 +245,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         ring_item: ring,
         mode_items: vec![
             (FullscreenPause::AllMonitors, mode_all),
-            (FullscreenPause::ThatMonitor, mode_one),
+            (FullscreenPause::AllCovered, mode_one),
             (FullscreenPause::Never, mode_never),
         ],
     });
@@ -259,7 +259,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             "front" => app.state::<AppState>().send(wallpaper::Command::ToggleFront),
             "pause" => update_settings(app, |s| s.paused = !s.paused),
             "mode-all" => update_settings(app, |s| s.fullscreen_pause = FullscreenPause::AllMonitors),
-            "mode-one" => update_settings(app, |s| s.fullscreen_pause = FullscreenPause::ThatMonitor),
+            "mode-one" => update_settings(app, |s| s.fullscreen_pause = FullscreenPause::AllCovered),
             "mode-never" => update_settings(app, |s| s.fullscreen_pause = FullscreenPause::Never),
             "ring" => {
                 update_settings(app, |s| {

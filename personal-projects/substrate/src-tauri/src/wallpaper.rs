@@ -300,11 +300,12 @@ impl WallManager {
                 mode => {
                     let rects: Vec<RECT> = self.monitors.iter().map(|m| m.rect).collect();
                     let hit = desktop::fullscreen_monitors(&rects);
-                    if mode == FullscreenPause::AllMonitors && hit.iter().any(|&b| b) {
-                        vec![true; self.monitors.len()]
-                    } else {
-                        hit
-                    }
+                    let pause_all = match mode {
+                        FullscreenPause::AllMonitors => hit.iter().any(|&b| b),
+                        // All together, so videos never drift apart between screens.
+                        _ => !hit.is_empty() && hit.iter().all(|&b| b),
+                    };
+                    vec![pause_all; self.monitors.len()]
                 }
             }
         };

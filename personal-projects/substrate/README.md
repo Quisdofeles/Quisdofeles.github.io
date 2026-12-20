@@ -12,7 +12,7 @@ A live wallpaper for Windows, built with Tauri 2. It sits behind the desktop ico
 - **./modules** dims the wallpaper and shows the module library on that monitor: add or remove modules (wordmark, date_time, weather, diagnostics (with network), now_playing, calendar with holidays, focus_timer), drag them where you like, and set the cards' corner radius with a slider. Every module is a small card of the same height; modules that touch merge into one card (any shape: L, Z, even a ring) with dividers between them. The library row scrolls with the wheel or its <- -> arrows. Each monitor keeps its own layout.
 - **Ctrl+Alt+Space** brings the wallpaper in front of all windows; press it again to send it back.
 - Weather uses Windows location (or an approximate IP location if that's off) and Open-Meteo. CPU temperature asks for admin once (PawnIO driver + a silent helper task).
-- When a game or other app is fullscreen, the wallpaper on that monitor pauses (the others keep running). The tray menu has the pause options, the light ring setting, the media folder, Start with Windows, and updates.
+- When a game or other app is fullscreen on every screen, the wallpaper pauses. While any screen still shows it, all screens keep playing together, so videos stay in step. The tray menu has the pause options, the light ring setting, the media folder, Start with Windows, and updates.
 
 ## How it's organised
 
