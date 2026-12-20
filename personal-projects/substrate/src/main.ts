@@ -19,7 +19,6 @@ import type { Layer, Preset } from "./render/effects/types";
 import { createContext } from "./render/gl";
 import { createSource } from "./render/sources";
 import { VideoSource, type LoopBlend } from "./render/sources/video";
-import { ModelSource, modelSettings } from "./render/sources/model";
 import { DEFAULT_LOOP_BLEND } from "./ui/wallpaper_settings";
 import { EffectsLibrary, ModulesLibrary, TransitionsLibrary } from "./ui/libraries";
 import { TransitionEditor } from "./ui/transition_editor";
@@ -44,10 +43,6 @@ const SIDE_BUTTONS = [3, 4];
 for (const t of ["mousedown", "mouseup", "auxclick"] as const)
   window.addEventListener(t, (e) => (e.button === 1 || SIDE_BUTTONS.includes(e.button)) && e.preventDefault());
 window.addEventListener("contextmenu", (e) => e.preventDefault());
-
-/** Px a left press on a 3D model must move before it rotates (a quick click does nothing). */
-const DRAG_START = 6;
-const isModel = (id: string) => /\.(glb|gltf)$/i.test(id);
 
 /** Settings key of the one setup all monitors share. */
 const SHARED = "all";
@@ -86,12 +81,6 @@ class Wall {
   private tEditor: TransitionEditor | null = null;
   /** Typing a folder name in the carousel (window in front). */
   private typing = false;
-  /** Module edit mode on this window (the drag hook is also on while a 3D model shows). */
-  private editingModules = false;
-  private hooked = false;
-  /** A left press on bare desktop over a 3D model: rotates once it moves past DRAG_START px. */
-  private press: { x: number; y: number; dragging: boolean } | null = null;
-  private modelLook = "";
   /** What this window is showing, to notice changes made on another monitor. */
   private shown = { media: null as string | null, effect: "", layers: "" };
 
@@ -116,9 +105,6 @@ class Wall {
     void api.saveView(SHARED, this.view());
   }
   private fitFor(id: string): FitMode {
-    // 3D models are always drawn per monitor (no stretch, user's choice): the viewer frames
-    // them to the screen itself, so fit means nothing for them.
-    if (isModel(id)) return "fill";
     const f = this.config.fit[id];
     return f === "fit" || f === "stretch" ? f : "fill";
   }
@@ -291,11 +277,6 @@ class Wall {
       if (this.viewport.current?.source.kind === "shader") this.renderer.requestFrame();
     });
 
-    // 3D models: drag to rotate, wheel to zoom (bare desktop only), live on every monitor.
-    window.addEventListener("mousemove", (e) => this.onModelMove(e));
-    window.addEventListener("mouseup", (e) => e.button === 0 && this.endModelPress());
-    await events.onCamera((s) => this.model()?.follow(s));
-
     await events.onPaused((p) => this.renderer.setPaused(p));
     await events.onFront((f) => this.setFront(f));
     await pointer.listen();
@@ -335,7 +316,6 @@ class Wall {
     // While the mixer is open it owns the effect on this window.
     if (!this.mixer) this.applyEffect();
     this.applyLoopBlend();
-    this.applyModel();
     for (const a of this.areas) {
       const saved = this.config.modules[a.key];
       if (saved && JSON.stringify(saved) !== JSON.stringify(a.modules.placed)) a.modules.setLayout(saved);
@@ -368,15 +348,8 @@ class Wall {
       if (found && now.media === found.id && now.presentation && this.config.presentations[now.presentation]?.videoToEnd)
         void api.videoEnded(found.id);
     };
-    const source = createSource(found, onEnd, this.loopBlendOf(found?.id), this.wallpaper(found?.id).model);
-    if (source instanceof ModelSource) {
-      this.modelLook = JSON.stringify(source.settings);
-      source.onUserCamera = (s) => void api.modelCamera(s);
-    }
-    this.press = null;
-    const ok = await this.viewport.show(source, layers, found ? this.fitFor(found.id) : "fill", plan);
+    const ok = await this.viewport.show(createSource(found, onEnd, this.loopBlendOf(found?.id)), layers, found ? this.fitFor(found.id) : "fill", plan);
     if (!ok && found) console.warn("[substrate] could not show", found.id);
-    this.syncHook();
     for (const a of this.areas) a.hint.style.display = found ? "none" : "grid";
   }
 
@@ -390,69 +363,6 @@ class Wall {
   private applyLoopBlend() {
     const src = this.viewport.current?.source;
     if (src instanceof VideoSource) src.setLoopBlend(this.loopBlendOf(this.view().media));
-  }
-
-  /** The 3D model on screen (null when the wallpaper isn't one). */
-  private model(): ModelSource | null {
-    const src = this.viewport.current?.source;
-    return src instanceof ModelSource && src.viewer ? src : null;
-  }
-
-  /** Model settings changed (here or on another monitor): the model on screen follows live. */
-  private applyModel() {
-    const src = this.model();
-    if (!src) return;
-    const next = modelSettings(this.wallpaper(this.view().media).model);
-    const json = JSON.stringify(next);
-    if (json === this.modelLook) return;
-    this.modelLook = json;
-    src.configure(next);
-  }
-
-  /** The low-level mouse hook (Rust) takes left drags on bare desktop from Explorer: while
-   *  arranging modules, and while a 3D model is the wallpaper (rotating it). Icons and the
-   *  right-click menu keep working: only bare desktop is taken. */
-  private syncHook() {
-    const want = this.editingModules || isModel(this.shown.media ?? "");
-    if (want === this.hooked) return;
-    this.hooked = want;
-    void api.setEditMode(want);
-  }
-
-  /** Left press on bare desktop (nothing of ours under it) while a model shows. */
-  private onModelPress(area: Area, e: MouseEvent) {
-    if (e.button !== 0 || e.target !== area.el || this.editingModules || this.panel || this.mixer || this.tEditor) return;
-    if (!this.model()) return;
-    this.press = { x: e.clientX, y: e.clientY, dragging: false };
-  }
-
-  private onModelMove(e: MouseEvent) {
-    const p = this.press;
-    const src = this.model();
-    if (!p || !src) return;
-    const dx = e.clientX - p.x;
-    const dy = e.clientY - p.y;
-    if (!p.dragging) {
-      // A quick click does nothing: rotating starts past a few px.
-      if (Math.hypot(dx, dy) < DRAG_START) return;
-      p.dragging = true;
-      src.dragStart();
-    }
-    src.dragBy(dx, dy);
-    p.x = e.clientX;
-    p.y = e.clientY;
-  }
-
-  private endModelPress() {
-    if (this.press?.dragging) this.model()?.dragEnd();
-    this.press = null;
-  }
-
-  private onModelWheel(area: Area, e: WheelEvent) {
-    if (e.target !== area.el || this.editingModules || this.panel || this.mixer || this.tEditor) return;
-    const src = this.model();
-    if (!src || !e.deltaY) return;
-    src.zoomBy(-Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 120)));
   }
 
   /** Put the saved preset on the wallpaper (live, no reload) if it changed. */
@@ -543,9 +453,7 @@ class Wall {
     // click directly), same thing as the forwarded event.
     el.addEventListener("mousedown", (e) => {
       if (SIDE_BUTTONS.includes(e.button)) this.summon(e.clientX, e.clientY);
-      else this.onModelPress(area, e);
     });
-    el.addEventListener("wheel", (e) => this.onModelWheel(area, e));
     this.areas.push(area);
   }
 
@@ -669,7 +577,6 @@ class Wall {
           if (id === this.view().media) {
             this.applyEffect();
             this.applyLoopBlend();
-            this.applyModel();
           }
         },
         fit: (id) => this.fitFor(id),
@@ -858,8 +765,7 @@ class Wall {
   private openModules(area: Area) {
     area.modules.setEditing(true);
     area.el.classList.add("editing");
-    this.editingModules = true;
-    this.syncHook();
+    void api.setEditMode(true);
     // The library takes the bottom of the screen: the control card steps aside.
     area.pill.setSuppressed(true);
     const lib = new ModulesLibrary(area.el, {
@@ -876,8 +782,7 @@ class Wall {
         area.pill.hide();
         area.modules.setEditing(false);
         area.el.classList.remove("editing");
-        this.editingModules = false;
-        this.syncHook();
+        void api.setEditMode(false);
         if (this.panel === panel) this.setPanel(null);
       },
     });

@@ -6,7 +6,6 @@
 mod app_usage;
 mod desktop;
 mod foreground;
-mod gltf_pack;
 mod input;
 mod media;
 mod metrics;
@@ -118,17 +117,6 @@ fn set_front(window: WebviewWindow, state: tauri::State<AppState>, front: bool) 
 fn set_edit_mode(window: WebviewWindow, on: bool) {
     if let Ok(h) = window.hwnd() {
         input::set_editing(h.0 as desktop::Hwnd, on);
-    }
-}
-
-/// A 3D model wallpaper's camera, live while dragging (v0.12): every other wallpaper window
-/// follows it, so a model looks the same on both monitors.
-#[tauri::command]
-fn model_camera(app: AppHandle, window: WebviewWindow, state: serde_json::Value) {
-    for label in app.webview_windows().into_keys() {
-        if label != window.label() {
-            let _ = app.emit_to(label.as_str(), "substrate:camera", &state);
-        }
     }
 }
 
@@ -362,7 +350,6 @@ pub fn run() {
             set_app_metrics_wanted,
             set_front,
             set_edit_mode,
-            model_camera,
             set_weather_wanted,
             nowplaying::set_now_playing_wanted,
             nowplaying::media_control,

@@ -2,8 +2,7 @@
 //! A folder in there is a presentation (presentation.rs): its files have ids "folder/file".
 //!
 //! Kinds: image (png/jpg/webp/gif/bmp/avif), video (mp4/webm/mov/m4v/mkv),
-//! shader (.glsl/.frag, Shadertoy-style), scene (.js module, e.g. Three.js) and model
-//! (.glb/.gltf, v0.12: shown in the built-in 3D viewer; a .gltf is packed into a .glb on import).
+//! shader (.glsl/.frag, Shadertoy-style) and scene (.js module, e.g. Three.js).
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -14,7 +13,6 @@ pub const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"]
 pub const VIDEO: &[&str] = &["mp4", "webm", "mov", "m4v", "mkv"];
 pub const SHADER: &[&str] = &["glsl", "frag"];
 pub const SCENE: &[&str] = &["js", "mjs"];
-pub const MODEL: &[&str] = &["glb", "gltf"];
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -77,8 +75,6 @@ fn kind_of(path: &Path) -> Option<&'static str> {
         Some("shader")
     } else if SCENE.contains(&e) {
         Some("scene")
-    } else if MODEL.contains(&e) {
-        Some("model")
     } else {
         None
     }
@@ -351,19 +347,18 @@ pub fn save_thumb(app: AppHandle, id: String, stamp: String, jpeg: Vec<u8>, meta
 /// presentation folder). Returns the ids of the copied files.
 #[tauri::command]
 pub async fn add_media(app: AppHandle, folder: Option<String>) -> Vec<String> {
-    let all: Vec<&str> = IMAGE.iter().chain(VIDEO).chain(SHADER).chain(SCENE).chain(MODEL).copied().collect();
+    let all: Vec<&str> = IMAGE.iter().chain(VIDEO).chain(SHADER).chain(SCENE).copied().collect();
     // The picker must appear in front even though the click came from the desktop.
     crate::foreground::allow();
     let picked = app
         .dialog()
         .file()
         .set_title("Add media to Substrate:.")
-        .add_filter("Images, videos, shaders, scenes, 3D models", &all)
+        .add_filter("Images, videos, shaders, scenes", &all)
         .add_filter("Images", IMAGE)
         .add_filter("Videos", VIDEO)
         .add_filter("Shaders", SHADER)
         .add_filter("Scenes (JS)", SCENE)
-        .add_filter("3D models (glb, gltf)", MODEL)
         .blocking_pick_files();
     let Some(files) = picked else { return Vec::new() };
     let sub = folder.as_deref().and_then(safe_rel).filter(|p| p.components().count() == 1);
@@ -376,23 +371,10 @@ pub async fn add_media(app: AppHandle, folder: Option<String>) -> Vec<String> {
     for f in files {
         let Ok(src) = f.into_path() else { continue };
         let Some(name) = src.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
-        let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        // A .gltf (and the files it points at) goes in as one packed .glb.
-        let packed = if src.extension().is_some_and(|e| e.eq_ignore_ascii_case("gltf")) {
-            match crate::gltf_pack::pack(&src) {
-                Ok(bytes) => Some(bytes),
-                Err(e) => {
-                    eprintln!("[substrate] couldn't pack {}: {e} (copied as it is)", src.display());
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let name = if packed.is_some() { format!("{stem}.glb") } else { name };
         // Don't overwrite: "name (2).ext" if needed.
         let mut dest = dir.join(&name);
-        let ext = if packed.is_some() { ".glb".to_string() } else { src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default() };
+        let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
         let mut n = 2;
         while dest.exists() {
             if same_file(&src, &dest) {
@@ -401,14 +383,8 @@ pub async fn add_media(app: AppHandle, folder: Option<String>) -> Vec<String> {
             dest = dir.join(format!("{stem} ({n}){ext}"));
             n += 1;
         }
-        if !dest.exists() {
-            let ok = match &packed {
-                Some(bytes) => std::fs::write(&dest, bytes).is_ok(),
-                None => std::fs::copy(&src, &dest).is_ok(),
-            };
-            if !ok {
-                continue;
-            }
+        if !dest.exists() && std::fs::copy(&src, &dest).is_err() {
+            continue;
         }
         added.push(format!("{prefix}{}", dest.file_name().unwrap().to_string_lossy()));
     }
@@ -507,11 +483,6 @@ fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
     (start <= end && start < len).then_some((start, end))
 }
 
-/// For gltf_pack: uris inside a .gltf are percent-encoded too.
-pub fn percent_decode_pub(s: &str) -> String {
-    percent_decode(s)
-}
-
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -545,8 +516,6 @@ fn mime_of(path: &Path) -> &'static str {
         "mkv" => "video/x-matroska",
         "js" | "mjs" => "text/javascript",
         "glsl" | "frag" => "text/plain; charset=utf-8",
-        "glb" => "model/gltf-binary",
-        "gltf" => "model/gltf+json",
         _ => "application/octet-stream",
     }
 }

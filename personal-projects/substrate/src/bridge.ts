@@ -5,8 +5,6 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Preset } from "./render/effects/types";
 import type { TransitionPreset } from "./render/transitions/types";
 import type { MediaKind } from "./render/types";
-import type { CameraState } from "./render/model/viewer";
-import type { ModelSettings } from "./render/sources/model";
 
 export interface MonitorArea {
   key: string;
@@ -33,7 +31,7 @@ export interface MediaItem {
   size: number;
   stamp: string;
   thumb: string | null;
-  meta: { duration?: number; width?: number; height?: number; triangles?: number; animations?: number } | null;
+  meta: { duration?: number; width?: number; height?: number } | null;
   /** The presentation folder this item is in (null: top level). */
   folder: string | null;
 }
@@ -116,8 +114,6 @@ export interface WallpaperSettings {
   overlap?: number;
   /** Videos: crossfade the last `length` seconds into the start, so imperfect loops look smooth. */
   loopBlend?: { on: boolean; length: number };
-  /** 3D models (.glb/.gltf): lighting, background, spin, zoom limits, quality. */
-  model?: Partial<ModelSettings>;
 }
 
 export const CYCLE_PRESETS = [30, 60, 300, 900, 3600] as const;
@@ -226,10 +222,7 @@ export const api = {
   /** This window only: in front of all apps (mixer typing) or back behind the icons. */
   setFront: (front: boolean) => invoke("set_front", { front }),
   /** Module edit mode: drags on this wallpaper go to the page instead of Explorer. */
-  /** Left drags on bare desktop go to this page, not Explorer (module edit mode, 3D models). */
   setEditMode: (on: boolean) => invoke("set_edit_mode", { on }),
-  /** This window's model camera moved by the user: the other monitors follow. */
-  modelCamera: (state: CameraState) => invoke("model_camera", { state }),
   setWeatherWanted: (wanted: boolean) => invoke("set_weather_wanted", { wanted }),
   getWeather: () => invoke<Weather | null>("get_weather"),
   setNowPlayingWanted: (wanted: boolean) => invoke("set_now_playing_wanted", { wanted }),
@@ -270,9 +263,6 @@ export const events = {
   /** The pointer over bare desktop, from the app (physical px in this window): see ui/pointer.ts. */
   onPointer: (cb: (p: PointerEvent_) => void) =>
     getCurrentWebviewWindow().listen<PointerEvent_>("substrate:pointer", (e) => cb(e.payload)),
-  /** Another monitor moved the 3D model's camera (live while dragging). */
-  onCamera: (cb: (s: CameraState) => void) =>
-    getCurrentWebviewWindow().listen<CameraState>("substrate:camera", (e) => cb(e.payload)),
   onFront: (cb: (front: boolean) => void) =>
     getCurrentWebviewWindow().listen<boolean>("substrate:front", (e) => cb(e.payload)),
   /** A side mouse button (back / forward) on the bare desktop, forwarded by the app (physical px in this window). */

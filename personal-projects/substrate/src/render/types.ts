@@ -2,7 +2,7 @@
 //
 // Per viewport, every frame:
 //
-//   Source (image / video / shader / scene / model)  → texture
+//   Source (image / video / shader / scene)  → texture
 //      │  Fit pass (fill, fit, stretch) → viewport-sized "scene"
 //      ▼
 //   Effect preset = stack of layers (./effects/stack.ts)  → "composition" result
@@ -36,7 +36,7 @@ export interface RenderTarget {
   height: number;
 }
 
-export type MediaKind = "image" | "video" | "shader" | "scene" | "model";
+export type MediaKind = "image" | "video" | "shader" | "scene";
 
 /** Something that produces pixels: an image, a playing video, a shader, a JS scene. */
 export interface Source {

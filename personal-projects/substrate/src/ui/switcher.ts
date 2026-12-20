@@ -277,7 +277,7 @@ export class Switcher {
     this.fitLift();
     if (!item) {
       const where = this.browsing ? ` to ${this.browsing}/` : "";
-      this.caption.innerHTML = `<div class="name t">${termHtml(`> add_media${where}`)}</div><div class="sub t">${termHtml("images | videos | shaders | 3d_models | 3d_scenes")}</div>`;
+      this.caption.innerHTML = `<div class="name t">${termHtml(`> add_media${where}`)}</div><div class="sub t">${termHtml("images | videos | shaders | 3d_scenes")}</div>`;
       this.actions.style.display = "none";
       return;
     }
