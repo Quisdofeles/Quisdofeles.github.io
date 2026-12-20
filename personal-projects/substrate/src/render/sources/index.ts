@@ -4,17 +4,24 @@
 //  video  — mp4/webm/..., always muted; uploads only when the video has a new frame.
 //  shader — .glsl/.frag in Shadertoy style: `void mainImage(out vec4 fragColor, in vec2 fragCoord)`
 //           with iResolution, iTime, iTimeDelta, iFrame, iMouse.
+//  model  — .glb/.gltf in the built-in 3D viewer (orbit, lighting, background: ./model/viewer.ts).
 //  scene  — .js module: `export default function ({ canvas, THREE, width, height }) {
 //             return { render(time, dt), resize(w, h), dispose() } }`
 import { mediaUrl, type MediaItem } from "../../bridge";
 import type { Source } from "../types";
 import { EmptySource } from "./empty";
 import { ImageSource } from "./image";
+import { ModelSource, modelSettings, type ModelSettings } from "./model";
 import { SceneSource } from "./scene";
 import { ShaderSource } from "./shader";
 import { VideoSource, type LoopBlend } from "./video";
 
-export function createSource(item: MediaItem | null, onVideoEnd?: () => void, loopBlend?: LoopBlend): Source {
+export function createSource(
+  item: MediaItem | null,
+  onVideoEnd?: () => void,
+  loopBlend?: LoopBlend,
+  model?: Partial<ModelSettings>,
+): Source {
   if (!item) return new EmptySource();
   const url = mediaUrl(item);
   switch (item.kind) {
@@ -26,6 +33,8 @@ export function createSource(item: MediaItem | null, onVideoEnd?: () => void, lo
       return new ShaderSource(url);
     case "scene":
       return new SceneSource(url);
+    case "model":
+      return new ModelSource(url, modelSettings(model));
     default:
       return new EmptySource(); // a folder is never shown itself
   }

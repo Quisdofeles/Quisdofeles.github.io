@@ -22,6 +22,11 @@ export function subtitle(item: MediaItem): string {
       return "// shader | live";
     case "scene":
       return "// 3d_scene | live";
+    case "model": {
+      const t = m.triangles;
+      const tris = t == null ? "" : ` | ${t >= 1e6 ? (t / 1e6).toFixed(1) + "m" : t >= 1000 ? Math.round(t / 1000) + "k" : t}_tris`;
+      return `// 3d_model${tris}${m.animations ? " | animated" : ""}`;
+    }
     case "folder":
       return `// presentation | ${item.size} item${item.size === 1 ? "" : "s"}`;
   }
@@ -88,6 +93,26 @@ export async function makeThumb(item: MediaItem): Promise<string | null> {
         return await api.saveThumb(item.id, item.stamp, jpeg, item.meta);
       } finally {
         gl.getExtension("WEBGL_lose_context")?.loseContext();
+      }
+    }
+    if (item.kind === "model") {
+      // One still frame from the default view, studio light (the viewer is loaded lazily).
+      const { ModelViewer } = await import("../render/model/viewer");
+      const { DEFAULT_MODEL } = await import("../render/sources/model");
+      const canvas = document.createElement("canvas");
+      canvas.width = THUMB_W;
+      canvas.height = Math.round((THUMB_W * 9) / 16);
+      const viewer = new ModelViewer(canvas, { ...DEFAULT_MODEL, animation: false });
+      try {
+        await viewer.load(mediaUrl(item));
+        viewer.setSize(canvas.width, canvas.height);
+        viewer.render(0);
+        const jpeg = await toJpeg((c, w, h) => c.drawImage(canvas, 0, 0, w, h), canvas.width, canvas.height);
+        if (!jpeg) return null;
+        item.meta = { triangles: viewer.triangles, animations: viewer.animations };
+        return await api.saveThumb(item.id, item.stamp, jpeg, item.meta);
+      } finally {
+        viewer.dispose();
       }
     }
   } catch (err) {

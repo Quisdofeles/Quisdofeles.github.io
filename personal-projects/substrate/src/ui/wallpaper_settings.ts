@@ -6,6 +6,14 @@
 //     // exit      |quick_fade|  ...
 //     // connect   [sequence] overlap   <- 50% ->
 //     // fit       [fill] fit stretch   // loop [x] blend <- 1.00s ->   (loop: videos only)
+//                   (3D models have no fit row: always per monitor, framed by the viewer)
+//
+//   [model]          3D models (.glb/.gltf) only (v0.12)
+//     // lighting    [studio] showroom night flat
+//     // background  black charcoal gray [gradient]
+//     // spin        [x] auto_rotate <- 6°/s ->   [x] animation   (animation: animated files only)
+//     // zoom        min <- 40% ->  max <- 250% ->
+//     // quality     [100%] 75% 50%   [x] antialias
 //
 //   [presentation]   a folder's settings (a folder card, or an item inside one)
 //     // transition  |own|  ascii_ramp ...       (own = each wallpaper's own transitions)
@@ -13,13 +21,15 @@
 //     // order       [in_order] shuffle
 //     // videos      [x] play_to_end
 //
-// A folder card has only the presentation tab, a top-level file only the wallpaper tab.
+// A folder card has only the presentation tab, a top-level file only the wallpaper tab (and
+// the model tab for a 3D model).
 // Every row is click-only. Changes save at once (and show at once when it's on screen).
 // The panel never grows with the number of presets (user asked, v0.11.1): a preset row shows
 // the chosen one pinned in a rimmed box, and the others on ONE line that scrolls sideways
 // (wheel, or <- ->, shown only when they don't fit; faded edges). Rows never wrap.
 // Editing a preset (./effects, ./transitions) changes every wallpaper using it.
 import { CYCLE_PRESETS, type FitMode, type MediaItem, type PresentationSettings, type WallpaperSettings } from "../bridge";
+import { DEFAULT_MODEL, modelSettings, type ModelSettings } from "../render/sources/model";
 import { cmd, setTerm, term } from "./term";
 
 export interface SettingsHost {
@@ -33,7 +43,7 @@ export interface SettingsHost {
   setPresentation(folder: string, patch: Partial<PresentationSettings>): void;
 }
 
-type Tab = "wallpaper" | "presentation";
+type Tab = "wallpaper" | "model" | "presentation";
 type Choice = { id: string; name: string };
 
 const FITS: FitMode[] = ["fill", "fit", "stretch"];
@@ -92,7 +102,8 @@ export class WallpaperSettingsPanel {
   show(item: MediaItem | null) {
     this.item = item;
     if (item?.kind === "folder") this.tab = "presentation";
-    else if (item && !item.folder) this.tab = "wallpaper";
+    else if (item && !item.folder && this.tab === "presentation") this.tab = "wallpaper";
+    if (item && item.kind !== "model" && this.tab === "model") this.tab = "wallpaper";
     this.render();
   }
 
@@ -115,7 +126,9 @@ export class WallpaperSettingsPanel {
     }
     this.note.hidden = !isNew;
     if (!item) return;
-    const tabs: Tab[] = item.kind === "folder" ? ["presentation"] : item.folder ? ["wallpaper", "presentation"] : ["wallpaper"];
+    const tabs: Tab[] = item.kind === "folder" ? ["presentation"] : ["wallpaper"];
+    if (item.kind === "model") tabs.push("model");
+    if (item.kind !== "folder" && item.folder) tabs.push("presentation");
     for (const t of tabs) {
       const on = t === this.tab;
       this.tabs.append(
@@ -126,6 +139,7 @@ export class WallpaperSettingsPanel {
       );
     }
     if (this.tab === "presentation") this.presentationRows(item.kind === "folder" ? item.name : item.folder!);
+    else if (this.tab === "model") this.modelRows(item.id);
     else this.wallpaperRows(item.id);
   }
 
@@ -148,6 +162,7 @@ export class WallpaperSettingsPanel {
       };
       conn.append(cmd("<-", () => step(-OVERLAP_STEP)), term(`${Math.round(now * 100)}%`, "ws-val"), cmd("->", () => step(OVERLAP_STEP)));
     }
+    if (this.item?.kind === "model") return; // always per monitor, framed by the viewer
     const fit = this.row("// fit", FITS.map((f) => ({ id: f, name: f })), this.host.fit(id), (v) => this.host.setFit(id, v as FitMode));
     if (this.item?.kind === "video") {
       // Loop blend: crossfade the video's last moment into its first (imperfect loops). On the
@@ -169,6 +184,48 @@ export class WallpaperSettingsPanel {
         loop.append(cmd("<-", () => step(-LOOP_STEP)), term(`${b.length.toFixed(2)}s`, "ws-val"), cmd("->", () => step(LOOP_STEP)));
       }
     }
+  }
+
+  /** A 3D model's own settings: look, spin, zoom limits, quality. All live. */
+  private modelRows(id: string) {
+    const m = modelSettings(this.host.get(id).model);
+    const set = (patch: Partial<ModelSettings>) => {
+      this.host.set(id, { model: { ...m, ...patch } });
+      this.render();
+    };
+    const opts = (names: string[]) => names.map((n) => ({ id: n, name: n }));
+    this.row("// lighting", opts(["studio", "showroom", "night", "flat"]), m.lighting, (v) =>
+      this.host.set(id, { model: { ...m, lighting: v as ModelSettings["lighting"] } }),
+    );
+    this.row("// background", opts(["black", "charcoal", "gray", "gradient"]), m.background, (v) =>
+      this.host.set(id, { model: { ...m, background: v as ModelSettings["background"] } }),
+    );
+    const spin = this.row("// spin", [], "", () => {});
+    spin.append(cmd(`${m.autoRotate ? "[x]" : "[ ]"} auto_rotate`, () => set({ autoRotate: !m.autoRotate }), m.autoRotate ? "on" : ""));
+    if (m.autoRotate) {
+      const step = (d: number) => set({ speed: Math.max(1, Math.min(45, m.speed + d)) });
+      spin.append(cmd("<-", () => step(-1)), term(`${m.speed}°/s`, "ws-val"), cmd("->", () => step(1)));
+    }
+    if (this.item?.meta?.animations) {
+      spin.append(cmd(`${m.animation ? "[x]" : "[ ]"} animation`, () => set({ animation: !m.animation }), m.animation ? "on" : ""));
+    }
+    const zoom = this.row("// zoom", [], "", () => {});
+    const minStep = (d: number) => set({ zoomMin: Math.max(10, Math.min(100, m.zoomMin + d)) });
+    const maxStep = (d: number) => set({ zoomMax: Math.max(100, Math.min(500, m.zoomMax + d)) });
+    zoom.append(
+      term("min", "ws-sub"),
+      cmd("<-", () => minStep(-10)),
+      term(`${m.zoomMin}%`, "ws-val"),
+      cmd("->", () => minStep(10)),
+      term("max", "ws-sub"),
+      cmd("<-", () => maxStep(-25)),
+      term(`${m.zoomMax}%`, "ws-val"),
+      cmd("->", () => maxStep(25)),
+    );
+    const q = this.row("// quality", opts(["100%", "75%", "50%"]), `${m.scale}%`, (v) =>
+      this.host.set(id, { model: { ...m, scale: parseInt(v) || DEFAULT_MODEL.scale } }),
+    );
+    q.append(cmd(`${m.aa ? "[x]" : "[ ]"} antialias`, () => set({ aa: !m.aa }), m.aa ? "on" : ""));
   }
 
   private presentationRows(folder: string) {

@@ -81,7 +81,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   Recycle Bin, `media.rs → delete_media`). After `+ add_media` the carousel centres the new file with its ./settings open and a `> new_media` note (user asked). Thumbnails are 1280px wide (cache key suffix `-hd`).
 - `./settings` (`ui/wallpaper_settings.ts`): a glass panel under the centre card; the carousel
   lifts to fit it. Tabs `[wallpaper]` (effect, entrance, exit, connect sequence|overlap with a
-  <- N% -> stepper, fit, and for videos `// loop [x] blend <- 1.00s ->`) and `presentation` (folder card: only this tab; item in a folder: both).
+  <- N% -> stepper, fit, and for videos `// loop [x] blend <- 1.00s ->`), `[model]` for 3D models, and `presentation` (folder card: only this tab; item in a folder: both).
   All chips, click-only; saves at once. The panel NEVER grows (user asked): preset rows (effect,
   entrance, exit, transition) pin the choice in a rimmed box (`.ws-pin`) and put the rest on
   one sideways-scrolling line (wheel, <- -> when they don't fit, faded edges); no row wraps.
@@ -104,6 +104,35 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   only while editing (`src-tauri/src/input.rs`), handing the left button to the page instead
   of Explorer (no selection rectangle).
 
+## 3D models (v0.12, `render/sources/model.ts`, `render/model/viewer.ts`)
+
+- Media kind `model` = .glb/.gltf (`media.rs → MODEL`). + add_media packs a .gltf with its
+  files into ONE .glb (`gltf_pack.rs`): loose textures would show up as wallpapers. "Any .glb
+  must just work" (user): Draco/Meshopt/KTX2 decoders in `public/decoders/` (CSP has
+  'wasm-unsafe-eval'), glTF animations play (toggle). Three.js loads only when a model shows.
+- Clicks (user's rule): on a model wallpaper left-drag on BARE desktop rotates, the wheel
+  zooms; on any other wallpaper the desktop behaves like Windows. The page turns the LL hook on
+  while a model is shown (`main.ts → syncHook`, same hook as module edit mode). A quick click
+  (< 6px) does nothing. While hooked, right click on bare desktop opens no Explorer menu, and a
+  left click passes through while any popup menu (#32768) is open (user: "i cant click off it").
+  Windows silently drops a slow LL hook: `input.rs → heal_hook` notices (raw input moving, hook
+  silent) and reinstalls it, ending a stuck drag (a stuck DRAG once ate every move and click).
+- Every load starts at the default view (front 3/4, auto-framed): nothing remembered, no hero
+  save (user). Auto-rotate starts 3s after the last touch FROM WHERE IT WAS LEFT (no ease
+  back), easing in. Momentum after a drag. Pitch held within ±85° (never flips); zoom limits
+  are % of the framed distance (./settings).
+- No stretch for models (user): `fitFor` returns fill, the fit row is hidden, per-monitor windows.
+  Camera sync is live while dragging (`model_camera` → `substrate:camera` to the OTHER windows);
+  auto-rotate runs locally in each.
+- Settings per wallpaper `ui.wallpapers[id].model`: lighting studio|showroom|night|flat
+  (directional lights ride with the camera), background black|charcoal|gray|gradient, autoRotate
+  + speed, animation, zoomMin/zoomMax, scale 100|75|50, aa. ./settings tab `[model]`.
+- Draws only when something moves (drag, glide, zoom ease, spin, animation): a still model costs
+  0 frames. Renders into its own canvas, copied into the pipeline each frame it changes; the copy
+  measured ~0.6% GPU at 2560×1440 (v0.12 stress test), so it stays (no shared-context rendering).
+- Stress test (RTX 5070, 2 × 2560×1440, v0.12): rotating 44k tris 4.3% GPU, 213k 8.5%, 1.47M
+  8.6%; + heaviest effect stack ~13%; all at 60 fps; still/paused ~0.1%.
+
 ## What's shared and what's per monitor
 
 - Shared by all monitors: the media and the running presentation (`ui.monitors.all`).
@@ -112,7 +141,10 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   was copied to every wallpaper once, flag `wallpaperEffects`), fit (`ui.fit[id]`).
 - Per presentation (folder): `ui.presentations[folder]` {transition, interval s, order, videoToEnd}.
 - Per monitor: module layout (`ui.modules[<monitor key>]`, never `span:` keys).
-- Stretch fit spans one window across all monitors; the effect is then one image.
+- Stretch fit spans one window across all monitors; the effect is then one image (never for 3D models).
+- Fullscreen pause is per monitor by default since v0.12 (user: only the screen under a fullscreen
+  app pauses, the others keep running); older "all monitors" settings were switched once
+  (`settings.rs → pause_per_monitor`).
 
 ## Effects (`src/render/effects/`)
 

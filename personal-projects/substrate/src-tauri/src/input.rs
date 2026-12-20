@@ -202,6 +202,17 @@ const WM_APP_SYNC_HOOK: u32 = WM_APP + 1;
 static mut HOOK: HHOOK = std::ptr::null_mut();
 /// The wallpaper window that owns the current drag (0 = no drag).
 static DRAG: AtomicIsize = AtomicIsize::new(0);
+/// When the hook last ran (ms since START). Windows silently removes a low-level hook that is
+/// ever too slow to answer; raw input still sees the mouse, so a hook that has gone quiet
+/// while the mouse moves is dead: it is put back, and a drag it was holding is ended
+/// (v0.12: a stuck drag swallowed every move and left click until restart).
+static HOOK_SEEN: AtomicIsize = AtomicIsize::new(0);
+/// Raw mouse events since the hook last ran (the hook sees every one of them too).
+static UNSEEN: AtomicIsize = AtomicIsize::new(0);
+static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+fn now_ms() -> isize {
+    START.get_or_init(Instant::now).elapsed().as_millis() as isize
+}
 
 /// Called by the page: this wallpaper window starts/stops arranging modules.
 pub fn set_editing(wall: Hwnd, on: bool) {
@@ -218,9 +229,16 @@ pub fn set_editing(wall: Hwnd, on: bool) {
 }
 
 unsafe fn sync_hook() {
-    let want = EDITING.lock().map(|e| !e.is_empty()).unwrap_or(false);
+    let want = EDITING
+        .lock()
+        .map(|mut e| {
+            e.retain(|&w| desktop::is_window(w)); // windows rebuilt (span change) are gone
+            !e.is_empty()
+        })
+        .unwrap_or(false);
     if want && HOOK.is_null() {
         HOOK = SetWindowsHookExW(WH_MOUSE_LL, Some(hook_proc), GetModuleHandleW(std::ptr::null()), 0);
+        HOOK_SEEN.store(now_ms(), Ordering::SeqCst);
     } else if !want && !HOOK.is_null() {
         UnhookWindowsHookEx(HOOK);
         HOOK = std::ptr::null_mut();
@@ -228,12 +246,51 @@ unsafe fn sync_hook() {
     }
 }
 
+/// The hook went quiet while the mouse moved (Windows removed it): end its drag, put it back.
+unsafe fn heal_hook() {
+    if HOOK.is_null() {
+        return;
+    }
+    // Both: many mouse events and a while without the hook (the first move after a still
+    // spell may reach raw input a moment before the hook).
+    if UNSEEN.fetch_add(1, Ordering::SeqCst) < 40 || now_ms() - HOOK_SEEN.load(Ordering::SeqCst) < 400 {
+        return;
+    }
+    UNSEEN.store(0, Ordering::SeqCst);
+    eprintln!("[substrate] mouse hook was removed by Windows: putting it back");
+    let wall = DRAG.swap(0, Ordering::SeqCst);
+    if wall != 0 && desktop::is_window(wall) {
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        emit(wall, "up", pt, 0, 0);
+    }
+    UnhookWindowsHookEx(HOOK);
+    HOOK = std::ptr::null_mut();
+    sync_hook();
+}
+
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    HOOK_SEEN.store(now_ms(), Ordering::SeqCst);
+    UNSEEN.store(0, Ordering::SeqCst);
     if code == HC_ACTION as i32 {
         let info = &*(lparam as *const MSLLHOOKSTRUCT);
         let pt = info.pt;
         match wparam as u32 {
+            // While hooked (modules being arranged, or a 3D model as the wallpaper) a right
+            // click on bare desktop opens nothing: Explorer's menu would sit on top of the
+            // wallpaper (user asked, v0.12).
+            WM_RBUTTONDOWN | WM_RBUTTONUP => {
+                let editing = EDITING.lock().map(|e| e.clone()).unwrap_or_default();
+                if !menu_open() && wall_under(pt).is_some_and(|w| editing.contains(&w)) {
+                    return 1;
+                }
+            }
             WM_LBUTTONDOWN => {
+                // A Windows menu is open (opened before the hook, or from an icon): the click
+                // must reach it so clicking off closes it.
+                if menu_open() {
+                    return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+                }
                 let editing = EDITING.lock().map(|e| e.clone()).unwrap_or_default();
                 if let Some(wall) = wall_under(pt).filter(|w| editing.contains(w)) {
                     DRAG.store(wall, Ordering::SeqCst);
@@ -264,6 +321,24 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         }
     }
     CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+}
+
+/// A popup menu (class #32768: Explorer's right-click menu, any context menu) is showing.
+fn menu_open() -> bool {
+    let class: Vec<u16> = "#32768\0".encode_utf16().collect();
+    unsafe {
+        // Windows keeps a hidden one around: look at each.
+        let mut h: HWND = std::ptr::null_mut();
+        loop {
+            h = FindWindowExW(std::ptr::null_mut(), h, class.as_ptr(), std::ptr::null());
+            if h.is_null() {
+                return false;
+            }
+            if IsWindowVisible(h) != 0 {
+                return true;
+            }
+        }
+    }
 }
 
 /// True while the edit hook owns the left button (raw input must not send it as well).
@@ -309,6 +384,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 let mut any_button = false;
                 let mut pt = POINT { x: 0, y: 0 };
                 GetCursorPos(&mut pt);
+                // A drag whose window is gone (rebuilt) is over.
+                let d = DRAG.load(Ordering::SeqCst);
+                if d != 0 && !desktop::is_window(d) {
+                    DRAG.store(0, Ordering::SeqCst);
+                }
+                heal_hook();
                 let hooked_left = hook_owns_left(pt);
                 for (bit, kind, button) in buttons {
                     if flags & bit == 0 {

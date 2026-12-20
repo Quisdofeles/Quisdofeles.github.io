@@ -23,6 +23,11 @@ pub struct Settings {
     /// Paused by the user from the tray.
     pub paused: bool,
     pub fullscreen_pause: FullscreenPause,
+    /// v0.12: the default became ThatMonitor (user asked: each screen runs on its own, only the
+    /// one under a fullscreen app pauses); an older AllMonitors is switched over once.
+    /// (Missing in older files = false, so they are switched over.)
+    #[serde(default)]
+    pub pause_per_monitor: bool,
     /// Set once the first-run defaults (start with Windows) have been applied.
     pub first_run_done: bool,
     /// One wallpaper spanning all monitors instead of one per monitor.
@@ -37,7 +42,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             paused: false,
-            fullscreen_pause: FullscreenPause::AllMonitors,
+            fullscreen_pause: FullscreenPause::ThatMonitor,
+            pause_per_monitor: true,
             first_run_done: false,
             span: false,
             ui: serde_json::json!({ "monitors": {}, "fit": {} }),
@@ -50,10 +56,18 @@ fn path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 pub fn load(app: &AppHandle) -> Settings {
-    path(app)
+    let mut s: Settings = path(app)
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if !s.pause_per_monitor {
+        if s.fullscreen_pause == FullscreenPause::AllMonitors {
+            s.fullscreen_pause = FullscreenPause::ThatMonitor;
+        }
+        s.pause_per_monitor = true;
+        save(app, &s);
+    }
+    s
 }
 
 pub fn save(app: &AppHandle, settings: &Settings) {
