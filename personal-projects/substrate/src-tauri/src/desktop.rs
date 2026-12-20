@@ -308,14 +308,30 @@ pub mod icons {
         }
     }
 
+    /// A read from Explorer is under way on this thread.
+    static READING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     /// Is the screen point on an icon (icon + label) of this list view?
+    ///
+    /// The lock is NEVER held while asking Explorer (v0.14.1): waiting in SendMessageTimeout
+    /// lets Windows run the low-level mouse hook on this same thread, the hook asks here
+    /// again, and a lock held across the read deadlocked the input thread for good (all
+    /// clicks dead until restart). A call that comes in during a read uses the last rects.
     pub fn over_icon(list: HWND, x: i32, y: i32) -> bool {
-        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if c.list != list as Hwnd || c.at.map_or(true, |t| t.elapsed() > REFRESH) {
-            c.rects = unsafe { read(list) }.unwrap_or_default();
+        use std::sync::atomic::Ordering;
+        let stale = {
+            let c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            c.list != list as Hwnd || c.at.map_or(true, |t| t.elapsed() > REFRESH)
+        };
+        if stale && !READING.swap(true, Ordering::SeqCst) {
+            let rects = unsafe { read(list) }.unwrap_or_default();
+            READING.store(false, Ordering::SeqCst);
+            let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            c.rects = rects;
             c.list = list as Hwnd;
             c.at = Some(Instant::now());
         }
+        let c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         c.rects.iter().any(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
     }
 

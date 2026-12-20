@@ -109,6 +109,12 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - v0.12.0 had .glb/.gltf model wallpapers (viewer, orbit, [model] settings tab). The user had
   them removed completely in v0.12.1: don't bring 3D models back unless they ask. The code is
   in git history (commit 113f287) if they ever do. JS scenes (.js/.mjs) are unrelated and stay.
+- **The input thread must never hold a lock across a call that waits on another window**
+  (SendMessageTimeout etc.): while it waits, Windows runs the LL mouse hook on that same
+  thread, the hook takes the same path, and a non-reentrant Mutex deadlocks the thread for
+  good: every click dead until restart (v0.14.0 with the cube; fixed in v0.14.1,
+  `desktop.rs → icons::over_icon`). Check `SendMessageTimeoutW(` in the hang: the thread's
+  window stops answering (SendMessageTimeout to the "SubstrateInput" window).
 - Kept from that round: the LL hook's self-repair
   (`input.rs → heal_hook`: Windows silently drops a slow hook; it is put back and a stuck drag
   ended), plus no Explorer right-click menu over bare desktop while the hook is on (module
