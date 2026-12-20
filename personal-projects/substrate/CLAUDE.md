@@ -204,6 +204,11 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   nearest in coverage, in the shader (lookup texture of window starts); blank cells stay
   blank. The atlas is sampled with `textureGrad` (fract seams drew faint lines before).
 - scanlines_crt `roll_speed` scrolls the lines (user chose a setting over motion).
+- halftone (v0.15, user asked): dots sized by brightness (invert = by darkness); shapes circle
+  square line diamond; color_mode image | ink | cmyk (4 screens at 15/75/0/45° + angle, printed
+  on `paper`). Each pixel checks its own cell and the 4 neighbours so big dots stay round and
+  merge (one cell only clipped bright areas into squares). Starters halftone, newsprint
+  (`flags.halftoneSeeded`).
 - Adding an effect = one new file in `fx/` default-exporting an `EffectDef`
   (`lib/simple.ts → singlePass` for one-shader effects). The registry and the mixer pick it
   up automatically. Size settings are CSS px (multiply by `ctx.dpr`).
@@ -233,7 +238,12 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - Adding a transition = one file in `fx/` (`lib.ts → shaderFx`). Starters (user's list, ONLY
   these): ascii_ramp, matrix_ramp (v0.11, user asked; `flags.matrixRampSeeded`), dither_ramp
   (v0.11.2, user asked; `flags.ditherRampSeeded`), glitch_slice,
-  noise_dissolve, scan_wipe, crossfade, hard_cut, seeded once (`flags.transitionsSeeded`). `./transitions` + editor mirror ./effects + mixer (editor in front).
+  noise_dissolve, scan_wipe, crossfade, hard_cut, seeded once (`flags.transitionsSeeded`);
+  light_burn + crt_power (v0.15, user asked; `flags.lightBurnSeeded`, `crtPowerSeeded`).
+- light_burn: written as the entrance (white cools, brights first); exit = backwards (brights
+  bloom out, burns to white). Own 1/8-size bloom passes. tint is a number (-1 cool, +1 warm).
+- crt_power: the exit is NOT the entrance backwards (no static on the way out, the dot
+  lingers): transitions get `ctx.exit` / `u_exit` for that. `./transitions` + editor mirror ./effects + mixer (editor in front).
 
 ## Modules (`src/modules/`)
 

@@ -2,7 +2,8 @@
 //
 // Every shader gets HEADER: v_uv, output `o`, u_input (the image so far, premultiplied RGBA),
 // u_res (output size, device px), u_p (progress, eased: 0 hidden → 1 shown), u_lin (progress
-// before easing), u_time (seconds since the layer started), u_dpr, and hash/noise helpers.
+// before easing), u_time (seconds since the layer started), u_dpr, u_exit (1 = playing as an
+// exit, backwards), and hash/noise helpers.
 // A reveal multiplies the whole input (rgb AND alpha) by how visible each pixel is.
 import { FullscreenPass } from "../gl";
 import type { ParamDef, Params } from "../effects/types";
@@ -18,6 +19,7 @@ uniform float u_p;
 uniform float u_lin;
 uniform float u_time;
 uniform float u_dpr;
+uniform float u_exit;
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float vnoise(vec2 p) {
@@ -65,6 +67,7 @@ export function shaderFx(def: {
               u_lin: ctx.linear,
               u_time: ctx.elapsed / 1000,
               u_dpr: ctx.dpr,
+              u_exit: ctx.exit ? 1 : 0,
               ...(def.uniforms?.(p) ?? {}),
             },
             ctx.output,

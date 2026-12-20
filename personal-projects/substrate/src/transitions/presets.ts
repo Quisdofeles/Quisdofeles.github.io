@@ -10,7 +10,7 @@ export function starterTransitions(): TransitionPreset[] {
   return TRANSITIONS.map((fx, i) => {
     const layer = newTransitionLayer(fx.id);
     // Even pace suits a plain fade and a wipe; the rest ease.
-    if (fx.id === "scan_wipe") layer.easing = "linear";
+    if (fx.id === "scan_wipe" || fx.id === "crt_power") layer.easing = "linear";
     return { id: `starter_t_${fx.id}`, name: fx.name, created: 1 + i, layers: [layer] };
   });
 }

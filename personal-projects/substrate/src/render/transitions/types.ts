@@ -72,6 +72,8 @@ export interface TransitionContext {
   dpr: number;
   /** Milliseconds since this transition layer started (for flicker and noise animation). */
   elapsed: number;
+  /** Playing as an exit (backwards). Most transitions ignore it; a CRT powers off differently. */
+  exit: boolean;
 }
 
 export interface TransitionInstance {

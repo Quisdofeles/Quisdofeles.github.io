@@ -124,6 +124,20 @@ export function motionPresets(): Preset[] {
   ];
 }
 
+/** v0.15: halftone starters (added once, flags.halftoneSeeded). */
+export function halftonePresets(): Preset[] {
+  const t = 20;
+  return [
+    { id: "starter_halftone", name: "halftone", created: t, layers: [layer("halftone", { dot_size: 9, shape: "circle", color_mode: "image" })] },
+    {
+      id: "starter_newsprint",
+      name: "newsprint",
+      created: t + 1,
+      layers: [layer("halftone", { dot_size: 7, color_mode: "cmyk", contrast: 1.1 }), layer("grain", {})],
+    },
+  ];
+}
+
 /**
  * v0.11: led_matrix and pixelate became one matrix effect. Converts old layers in place
  * (settings renamed, the look kept); true if anything changed.

@@ -11,7 +11,7 @@
 import "@fontsource/share-tech-mono/400.css";
 import "./ui/styles.css";
 import { api, events, type PresentationSettings, type WallpaperSettings, type FitMode, type MediaItem, type Metrics, type NowPlaying, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
-import { clonePreset, migrateLayers, motionPresets, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
+import { clonePreset, halftonePresets, migrateLayers, motionPresets, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
 import { ModuleLayer } from "./modules/host";
 import { FIT, defaultLayout, gridFor, type Rect } from "./modules/layout";
 import { Renderer, type TransitionPlan, type Viewport } from "./render/compositor";
@@ -247,9 +247,25 @@ class Wall {
     await api.saveUi("flags", "transitionsSeeded", true);
   }
 
-/** Starters added after the first seeding (matrix_ramp v0.11, dither_ramp v0.11.2): each once. */
+/** Starters added after the first seeding (matrix_ramp v0.11, dither_ramp v0.11.2, light_burn
+   *  + crt_power v0.15): each once. Plus the halftone effect presets (v0.15). */
   private async seedLaterStarters() {
-    for (const [flag, id] of [["matrixRampSeeded", "starter_t_matrix_ramp"], ["ditherRampSeeded", "starter_t_dither_ramp"]] as const) {
+    if (!this.config.flags.halftoneSeeded) {
+      for (const p of halftonePresets()) {
+        if (this.config.presets[p.id]) continue;
+        this.config.presets[p.id] = p;
+        await api.saveUi("presets", p.id, p);
+      }
+      this.config.flags.halftoneSeeded = true;
+      await api.saveUi("flags", "halftoneSeeded", true);
+    }
+    const later = [
+      ["matrixRampSeeded", "starter_t_matrix_ramp"],
+      ["ditherRampSeeded", "starter_t_dither_ramp"],
+      ["lightBurnSeeded", "starter_t_light_burn"],
+      ["crtPowerSeeded", "starter_t_crt_power"],
+    ] as const;
+    for (const [flag, id] of later) {
       if (this.config.flags[flag]) continue;
       const p = starterTransitions().find((t) => t.id === id);
       if (p && !this.config.transitions[p.id]) {

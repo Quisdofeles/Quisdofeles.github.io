@@ -125,7 +125,7 @@ export class PresetPlayer {
       const out = target();
       inst.render(
         gl,
-        { input: current, output: out, p: pr.p, linear: pr.lin, frame, dpr, elapsed: Math.max(0, t - s.start) },
+        { input: current, output: out, p: pr.p, linear: pr.lin, frame, dpr, elapsed: Math.max(0, t - s.start), exit: reverse },
         fxParams(fx, s.layer.params),
         this.carried.has(s.layer.id),
       );
