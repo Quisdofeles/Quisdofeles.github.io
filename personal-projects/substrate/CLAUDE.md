@@ -349,6 +349,7 @@ Modules beyond the starters.
   stretch), 30 or 60 fps (never above 60: drawing is capped), yuv420p, no audio, faststart.
 - `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 npx tauri dev` lets you
   screenshot and drive the wallpaper pages over the DevTools protocol.
+- **The CSP in tauri.conf.json only applies to the built app, never to `tauri dev`**: v0.16.0 shipped with the Earth dead (fetch of its own assets and tile.localhost blocked). Anything new the page fetches goes in `connect-src`; before releasing a feature that loads new things, run `npx tauri build --no-bundle` and test that exe.
 - Release: `scripts/release.ps1 <version>` (see README). The user wants releases after major
   changes without being asked.
 - No desktop shortcut (user asked): `src-tauri/windows/hooks.nsh` deletes it after every install.
