@@ -16,6 +16,7 @@ mod wallpaper;
 mod weather;
 mod nowplaying;
 mod presentation;
+mod taskbar;
 mod tiles;
 
 use settings::{FullscreenPause, Settings};
@@ -316,6 +317,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     metrics::spawn(handle.clone());
     weather::spawn(handle.clone());
     nowplaying::spawn(handle.clone());
+    taskbar::spawn(handle.clone());
     Ok(())
 }
 
@@ -394,6 +396,11 @@ pub fn run() {
             media::delete_folder,
             presentation::presentation_video_ended,
             tiles::tile_stats,
+            taskbar::set_taskbar_wanted,
+            taskbar::get_taskbar,
+            taskbar::taskbar_click,
+            taskbar::taskbar_open,
+            taskbar::taskbar_icon,
             tiles::set_tile_cap,
         ])
         .setup(|app| {

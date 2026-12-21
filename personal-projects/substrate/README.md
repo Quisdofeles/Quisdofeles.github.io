@@ -32,6 +32,7 @@ A live wallpaper for Windows, built with Tauri 2. It sits behind the desktop ico
 | `src-tauri/src/media.rs` | Media folder (and its presentation folders), thumbnails, the `media://` file server (with CORS, for WebGL). |
 | `src-tauri/src/presentation.rs` | The presentation clock: moves every monitor to the next item together. |
 | `src-tauri/src/metrics.rs`, `sensors.rs` | Widget numbers: CPU, RAM, NVIDIA GPU via NVML, CPU temperature via PawnIO. |
+| `src-tauri/src/taskbar.rs` | The taskbar module: reads the Windows taskbar (UI Automation), launches / focuses / minimizes apps, opens Start, Search, hidden icons and quick settings, app icons. |
 | `src-tauri/src/tiles.rs` | Earth imagery: the `tile` protocol, downloads EOX / NASA GIBS tiles once and keeps them in a capped disk cache. |
 | `src-tauri/src/weather.rs` | Weather (and the city) for the weather module. |
 | `src-tauri/src/lib.rs` | Tray menu, settings, hotkey, start with Windows. |

@@ -280,7 +280,8 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 
 - Add, remove, move, and one corner radius. **No resizing, ONE height, small near-square
   cards** (user asked: v0.8 one height, v0.9 "more square and way smaller", trimming text they
-  don't need). Every module is `MODULE_ROWS` (7) rows tall (~153px); widths 8–12 columns fit
+  don't need). Every module is `MODULE_ROWS` (7) rows tall (~153px; the ONE exception is the
+  taskbar, 4 rows, user asked), widths 8–12 columns fit
   the content. Module text is 12px with details at 0.9em and big numbers at 3.5em (smaller
   than the rest of the app; the user OK'd it for modules). Check fits with worst-case values
   (12:33, 100°/-12°, freezing_rain, 100% everywhere): nothing may spill past the padding.
@@ -297,7 +298,7 @@ map and how to run/release. This file holds the rules that aren't obvious from t
   1 = v0.7, 2 = v0.8, 3 = v0.9): new sizes, same nearest corner, stacks kept touching; `w`/`h` on old
   entries are ignored. `main.ts` saves the converted layout on load.
 - Adding a module = one file in `list/` default-exporting a `ModuleDef`.
-- Modules (one file each in `list/`, grid size w×h, all h 7):
+- Modules (one file each in `list/`, grid size w×h, all h 7 but the taskbar):
   - wordmark 12×7: `// live_wallpaper [v<version>]`, `SUBSTRATE:.` on ONE line (user asked), centred.
   - date_time 10×7 (id `datetime`; old date + clock merged into it, `layout.ts → migrate`):
     `// weekday  wk_N`, time + [pm] + seconds, `DEC 18` + share of the day, the day as a bar.
@@ -320,6 +321,33 @@ map and how to run/release. This file holds the rules that aren't obvious from t
     `app_usage.rs`: process times, private memory, GPU Engine / GPU Process Memory counters;
     sampled only while the module is shown) and this window's fps + ms per frame (0 = idle:
     drawing is on demand); head `live:N/M` = wallpaper windows running.
+  - taskbar ?×4 (v0.17, user asked): LONG AND SKINNY, all apps in ONE row without scrolling, the
+    card exactly as wide as its apps (user asked; `module-width` event → host.ts fitWidth →
+    `layout.ts → liveWidths`, keeps its middle; the ONLY module whose width changes)
+    (more apps than the screen holds scroll sideways). A MIRROR of the
+    Windows taskbar on the wallpaper, NOT a replacement (user chose: a module you add/remove,
+    Windows' taskbar stays; no clock or notifications). Apps on top; ALL text on a line below (user asked):
+    `./start ./search` left; right: name slot (`[5_open]`, hover: `> google_chrome [2]`) |
+    `./tray ^ net: vol: mic:`. Icons made grey in the page once (a CSS
+    filter or canvas per icon cost +2.6% GPU over a moving wallpaper; now ~+0.5%).
+    Rust `taskbar.rs` (own MTA thread, never the input thread): reads the real taskbar with
+    UI Automation every 1.5s while shown, but ONLY for the app order and the network name: a
+    full-screen game (or auto-hide) makes Windows unload the taskbar's buttons. That reading is
+    saved to `taskbar.json` in the cache dir (none yet: the pinned .lnk files). Everything live
+    is worked out without the taskbar (`own()`): open/active from the app windows (unpinned
+    open apps appended, one per exe), volume from Core Audio, mic in use from the
+    CapabilityAccessManager registry (LastUsedTimeStop 0).
+    App buttons can't be invoked from outside, so a click does it itself: launch (pinned .lnk,
+    else the Start menu's .lnk, else shell:AppsFolder\id), bring up, minimize if it was in
+    front just before the click (clicking the wallpaper focuses the desktop: `Fg` remembers the
+    app from 100ms samples; a minimized window keeps the focus but never counts as in front),
+    next window if several. Windows → app matching: AUMID / package id / exe path, plus the
+    pinned shortcut's target (squirrel `--processStart X.exe`) and the exe name vs the app
+    name (Electron apps set their id in-process, unreadable); File Explorer = CabinetWClass.
+    Start / Search / ^ / quick settings press the real buttons (Toggle / Invoke; Start and
+    Search on the taskbar of the clicked monitor); unreadable: Win+B first, retry ~1s, then
+    Win / Win+S / Win+A. Screenshots of the desktop must be DPI-aware (SetProcessDPIAware) or
+    the taskbar and its panels are cut off (looked "hidden" in v0.17 testing).
   - focus_timer 9×7: click-only timer, lengths 1 5 10 15 [30] minutes (user's choice).
   - Starter layout: wordmark top left, date_time + weather stacked top right (merged),
     diagnostics bottom left (`layout.ts → defaultLayout`).

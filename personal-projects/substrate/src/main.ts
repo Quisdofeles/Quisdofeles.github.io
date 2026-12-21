@@ -10,7 +10,7 @@
 // fit. Per monitor: module layout.
 import "@fontsource/share-tech-mono/400.css";
 import "./ui/styles.css";
-import { api, events, type PresentationSettings, type WallpaperSettings, type FitMode, type MediaItem, type Metrics, type NowPlaying, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
+import { api, events, type PresentationSettings, type WallpaperSettings, type FitMode, type MediaItem, type Metrics, type NowPlaying, type Taskbar, type UiConfig, type ViewConfig, type WallInfo, type Weather } from "./bridge";
 import { clonePreset, halftonePresets, migrateLayers, motionPresets, newPresetId, nextPresetName, sortPresets, starterPresets } from "./effects/presets";
 import { ModuleLayer } from "./modules/host";
 import { FIT, defaultLayout, gridFor, type Rect } from "./modules/layout";
@@ -80,6 +80,7 @@ class Wall {
   private metrics: Metrics | null = null;
   private weather: Weather | null = null;
   private nowPlaying: NowPlaying | null = null;
+  private taskbar: Taskbar | null = null;
   private panel: OpenPanel | null = null;
   private mixer: Mixer | null = null;
   private tEditor: TransitionEditor | null = null;
@@ -326,6 +327,7 @@ class Wall {
       this.nowPlaying = n;
       for (const a of this.areas) a.modules.nowPlaying(n);
     });
+    await events.onTaskbar((t) => this.onTaskbar(t));
     // A change on any monitor (or this one) arrives here: follow it so monitors stay in step.
     await events.onConfig(() => void this.onConfig());
     const fresh = await api.ready();
@@ -513,6 +515,11 @@ class Wall {
     for (const a of this.areas) a.modules.weather(w);
   }
 
+  private onTaskbar(t: Taskbar) {
+    this.taskbar = t;
+    for (const a of this.areas) a.modules.taskbar(t);
+  }
+
   /** Ask Rust for metrics / weather only while some module on this window shows them. */
   private syncNeeds() {
     const needs = this.areas.map((a) => a.modules.needs());
@@ -520,6 +527,10 @@ class Wall {
     void api.setWeatherWanted(needs.some((n) => n.weather));
     void api.setNowPlayingWanted(needs.some((n) => n.nowPlaying));
     void api.setAppMetricsWanted(needs.some((n) => n.app));
+    const taskbar = needs.some((n) => n.taskbar);
+    void api.setTaskbarWanted(taskbar);
+    // A taskbar module that just appeared gets the last reading at once (Rust sends changes only).
+    if (taskbar) void api.getTaskbar().then((t) => t && this.onTaskbar(t));
   }
 
   // ---------- areas ----------
@@ -538,6 +549,7 @@ class Wall {
       lastMetrics: () => this.metrics,
       lastWeather: () => this.weather,
       lastNowPlaying: () => this.nowPlaying,
+      lastTaskbar: () => this.taskbar,
       dates: () => this.config.dates ?? {},
     });
     const saved = this.config.modules[key];

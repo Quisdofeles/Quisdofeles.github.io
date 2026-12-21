@@ -6,9 +6,9 @@
 // button to this page (see src-tauri/src/input.rs → edit hook) and keeps sending moves until
 // the button is released, wherever the cursor goes. Windows doesn't count that button as held
 // (the hook swallowed it), so a drag ends ONLY on mouseup, never on `buttons === 0`.
-import type { Metrics, NowPlaying, PlacedModule, Weather } from "../bridge";
+import type { Metrics, NowPlaying, PlacedModule, Taskbar, Weather } from "../bridge";
 import { el } from "./dom";
-import { FIT, boxOf, fits, gridFor, nearestFree, pixelRect, settle, type Box, type Grid } from "./layout";
+import { FIT, GRID, boxOf, fits, gridFor, liveWidths, nearestFree, pixelRect, settle, type Box, type Grid } from "./layout";
 import { MergedCards } from "./merge";
 import { findModule } from "./registry";
 import { setTerm } from "../ui/term";
@@ -26,6 +26,7 @@ export interface ModuleHost {
   lastMetrics(): Metrics | null;
   lastWeather(): Weather | null;
   lastNowPlaying(): NowPlaying | null;
+  lastTaskbar(): Taskbar | null;
   /** The user's own calendar dates from settings. */
   dates(): Record<string, string>;
 }
@@ -74,6 +75,7 @@ export class ModuleLayer {
       weather: defs.some((d) => d.needs?.weather),
       nowPlaying: defs.some((d) => d.needs?.nowPlaying),
       app: defs.some((d) => d.needs?.app),
+      taskbar: defs.some((d) => d.needs?.taskbar),
     };
   }
 
@@ -134,6 +136,7 @@ export class ModuleLayer {
     });
     box.append(remove);
     box.addEventListener("mousedown", (e) => this.onDown(e, def.id));
+    box.addEventListener("module-width", (e) => this.fitWidth(def.id, (e as CustomEvent<number>).detail));
     this.el.append(box);
     const live = { def, box, inst };
     this.live.set(def.id, live);
@@ -143,6 +146,8 @@ export class ModuleLayer {
     if (wx) inst.weather?.(wx);
     const np = this.host.lastNowPlaying();
     if (np) inst.nowPlaying?.(np);
+    const tb = this.host.lastTaskbar();
+    if (tb) inst.taskbar?.(tb);
     inst.dates?.(this.host.dates());
     return live;
   }
@@ -153,6 +158,24 @@ export class ModuleLayer {
     Object.assign(l.box.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
   }
 
+  /** A module asked for a width in CSS px (the taskbar, to fit its apps): snap it to whole
+   *  columns, keep its middle where it was, and save if that moved it. */
+  private fitWidth(id: string, px: number) {
+    const def = findModule(id);
+    if (!def) return;
+    const w = Math.max(4, Math.min(this.grid.cols, Math.ceil((px + GRID.gutter) / this.grid.ux)));
+    const old = liveWidths.get(id) ?? def.w;
+    if (w === old && liveWidths.has(id)) return;
+    liveWidths.set(id, w);
+    if (this.gesture) return; // the drag places it with the new width when it ends
+    const at = (l: PlacedModule[]) => JSON.stringify(l.map((p) => [p.id, p.x, p.y]));
+    const before = at(this.layout);
+    const m = this.layout.find((p) => p.id === id);
+    if (m && w !== old) m.x = Math.max(0, Math.round(m.x - (w - old) / 2));
+    this.setLayout(this.layout);
+    if (at(this.layout) !== before) this.host.save(this.layout);
+  }
+
   /** Add a module (at the nearest free spot to the middle) or remove it. */
   toggle(id: string) {
     if (this.has(id)) {
@@ -160,7 +183,8 @@ export class ModuleLayer {
     } else {
       const def = findModule(id);
       if (!def) return;
-      const spot = nearestFree(this.grid, this.layout, def.w, def.h, Math.round((this.grid.cols - def.w) / 2), Math.round((this.grid.rows - def.h) / 3));
+      const w = liveWidths.get(id) ?? def.w;
+      const spot = nearestFree(this.grid, this.layout, w, def.h, Math.round((this.grid.cols - w) / 2), Math.round((this.grid.rows - def.h) / 3));
       if (!spot) return; // no room anywhere
       this.layout = [...this.layout, { id, ...spot, fit: FIT }];
     }
@@ -195,6 +219,10 @@ export class ModuleLayer {
 
   nowPlaying(n: NowPlaying) {
     for (const l of this.live.values()) l.inst.nowPlaying?.(n);
+  }
+
+  taskbar(t: Taskbar) {
+    for (const l of this.live.values()) l.inst.taskbar?.(t);
   }
 
   dates(d: Record<string, string>) {

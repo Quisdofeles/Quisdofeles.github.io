@@ -57,10 +57,14 @@ export function pixelRect(g: Grid, b: Box): Rect {
   };
 }
 
+/** Widths (columns) a module asks for while it runs: the taskbar fits its apps (user asked).
+ *  Every other module keeps its definition's one size. */
+export const liveWidths = new Map<string, number>();
+
 /** A placed module's box (modules have one size each: their definition's). */
 export function boxOf(m: PlacedModule): Box | null {
   const d = findModule(m.id);
-  return d ? { x: m.x, y: m.y, w: d.w, h: d.h } : null;
+  return d ? { x: m.x, y: m.y, w: liveWidths.get(m.id) ?? d.w, h: d.h } : null;
 }
 
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

@@ -88,6 +88,30 @@ export interface NowPlaying {
   duration: number;
 }
 
+/** One app on the Windows taskbar (the taskbar module mirrors it). */
+export interface TaskApp {
+  /** AppUserModelID or program path, as the taskbar knows it. */
+  id: string;
+  name: string;
+  pinned: boolean;
+  /** Open windows. */
+  running: number;
+  /** In front (or was, right before the wallpaper was clicked). */
+  active: boolean;
+}
+
+/** The real taskbar, read by Rust (taskbar.rs). */
+export interface Taskbar {
+  ok: boolean;
+  apps: TaskApp[];
+  /** Network name, "offline" or "". */
+  net: string;
+  /** "84%", "muted" or "". */
+  volume: string;
+  /** The app using the microphone, or "". */
+  mic: string;
+}
+
 export type FitMode = "fill" | "fit" | "stretch";
 
 /** The setup every monitor shares (key "all" in UiConfig.monitors). */
@@ -237,6 +261,14 @@ export const api = {
   getWeather: () => invoke<Weather | null>("get_weather"),
   setNowPlayingWanted: (wanted: boolean) => invoke("set_now_playing_wanted", { wanted }),
   mediaControl: (action: "toggle" | "next" | "prev") => invoke<boolean>("media_control", { action }),
+  setTaskbarWanted: (wanted: boolean) => invoke("set_taskbar_wanted", { wanted }),
+  getTaskbar: () => invoke<Taskbar | null>("get_taskbar"),
+  /** Launch / focus / minimize, like a click on the real taskbar button. */
+  taskbarClick: (id: string, name: string) => invoke<boolean>("taskbar_click", { id, name }),
+  /** Open Windows' own Start, Search, hidden-icons (^) or quick settings panel. */
+  taskbarOpen: (what: "start" | "search" | "tray" | "quick" | "mic") => invoke<boolean>("taskbar_open", { what }),
+  /** An app's icon: [w u32][h u32][RGBA]. */
+  taskbarIcon: (id: string, name: string, size: number) => invoke<ArrayBuffer>("taskbar_icon", { id, name, size }),
   /** Move a media file to the Recycle Bin. */
   deleteMedia: (id: string) => invoke<boolean>("delete_media", { id }),
   setMetricsWanted: (wanted: boolean) => invoke("set_metrics_wanted", { wanted }),
@@ -289,6 +321,7 @@ export const events = {
     getCurrentWebviewWindow().listen<{ x: number; y: number }>("substrate:summon", (e) => cb(e.payload)),
   onWeather: (cb: (w: Weather) => void) => listen<Weather>("substrate:weather", (e) => cb(e.payload)),
   onNowPlaying: (cb: (n: NowPlaying) => void) => listen<NowPlaying>("substrate:now_playing", (e) => cb(e.payload)),
+  onTaskbar: (cb: (t: Taskbar) => void) => listen<Taskbar>("substrate:taskbar", (e) => cb(e.payload)),
   onMetrics: (cb: (m: Metrics) => void) => listen<Metrics>("substrate:metrics", (e) => cb(e.payload)),
   onConfig: (cb: () => void) => listen("substrate:config", () => cb()),
 };
