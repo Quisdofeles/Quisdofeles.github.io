@@ -165,6 +165,32 @@ map and how to run/release. This file holds the rules that aren't obvious from t
 - Draws nothing when still (spin 0, solved): 0 fps. Cost: ~9% GPU solving, both screens.
 - Name is "puzzle_cube" (not the trademark).
 
+## Built-in Earth (v0.16, user asked)
+
+- `scenes/earth/`: globe.ts (quadtree of Web Mercator tiles on a unit sphere, 16×16 patches
+  placed relative to the camera in doubles; caps past ±85.05° use the base maps), tiles.ts
+  (TileStore: fetch, decode, LRU, 420 textures max, 0.4s fade from the parent tile), tour.ts
+  (38 places), geo.ts (sun position), source.ts. Rust: `tiles.rs` (`http://tile.localhost/
+  <layer>/<z>/<y>/<x>`, disk cache in the app cache dir, LRU by mtime, cap = the [earth] cache
+  setting, default 1gb; failed tiles retried after 60s; `tile_stats`, `set_tile_cap`).
+- Imagery (user chose EOX 2024): DAY = EOX Sentinel-2 cloudless 2024 at every zoom (to z14;
+  NASA Blue Marble is much darker, zooming would jump colour). NIGHT = NASA GIBS VIIRS Black
+  Marble 2016 (z8). Offline base maps = NASA GIBS, bundled in `src/assets/earth/` (day map's
+  ocean recoloured to EOX's blue so the poles and unloaded areas match).
+- **Credits are required and drawn on screen** (`.earth-credit`, bottom right, while the Earth
+  shows): EOX's exact text whenever EOX tiles are drawn (licence CC BY-NC-SA 4.0, non-commercial:
+  the app must stay free), plus NASA GIBS. Never remove it.
+- Night up close (past z9) shapes the 500m lights with the day picture (urban = bright grey
+  ground) so cities read as streets, warm; padded night tiles (2px from the 8 neighbours) and
+  B-spline sampling remove seams/blocks. Clouds: procedural, drawn into a 2048×1024 map every 3s.
+- Modes day | night | live (real sun, warm sunset band on the ground + in the atmosphere).
+- Camera: yaw = longitude, pitch = latitude, zoom → altitude; drag speed scales with altitude
+  so the land follows the pointer. Tour: worked out from Date.now (both screens fly the same
+  tour with no messages), starts after 8s idle. Rules kept: a quick click does nothing; all
+  screens pause together (the prompt asked otherwise, user's standing rules win).
+- Cost (2×1440p, RTX 5070, whole app): globe 6.4%, city 6–7.6%, tour 7.8% GPU; ~750MB VRAM
+  vs ~490MB for the planet. Still = 0 fps except a 20s tick in live mode.
+
 ## Removed: logo spin scene (user's decision, v0.16 work)
 
 - A built-in logo spin (an SVG extruded in 9 materials) was built and dropped before release:

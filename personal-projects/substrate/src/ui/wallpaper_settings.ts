@@ -182,21 +182,50 @@ export class WallpaperSettingsPanel {
   }
 
   private viewRows(id: string) {
-    const v = viewSettings(this.sceneOf(id).view);
+    const scene = builtinScene(id);
+    const v = viewSettings(this.sceneOf(id).view, scene?.view);
     const set = (patch: Partial<ViewSettings>) => {
       const sc = this.sceneOf(id);
       this.host.set(id, { scene: { ...sc, view: { ...v, ...patch } } });
       this.render();
     };
+    if (!scene?.ownSpin) this.autoRotateRow(v, set);
+    const glide = this.row("// glide", [], "", () => {});
+    glide.append(cmd(`${v.glide ? "[x]" : "[ ]"} on`, () => set({ glide: !v.glide }), v.glide ? "on" : ""), term("// keeps turning after you let go", "ws-dim"));
+    const zoom = this.row("// zoom", [], "", () => {});
+    const stops = scene?.zoomStops;
+    if (stops) {
+      // Named steps for how close it may go (the Earth: city .. continent).
+      const i = Math.max(0, stops.findIndex((s) => Math.abs(s.value - v.zoomMin) < 1e-6));
+      const inStep = (d: number) => set({ zoomMin: stops[Math.max(0, Math.min(stops.length - 1, i + d))].value });
+      const outStep = (d: number) => set({ zoomMax: Math.max(100, Math.min(300, v.zoomMax + d)) });
+      zoom.append(
+        term("in_to", "ws-sub"),
+        cmd("<-", () => inStep(-1)),
+        term(stops[i].name, "ws-val"),
+        cmd("->", () => inStep(1)),
+        term("out_to", "ws-sub"),
+        cmd("<-", () => outStep(-25)),
+        term(`${v.zoomMax}%`, "ws-val"),
+        cmd("->", () => outStep(25)),
+      );
+    } else {
+      this.zoomSteppers(zoom, v, set);
+    }
+    const hint = this.row("// controls", [], "", () => {});
+    hint.append(term(this.item?.builtin ? "left_drag: turn | wheel: zoom" : "left_drag: turn | wheel: zoom (scenes that use the view)", "ws-dim"));
+  }
+
+  private autoRotateRow(v: ViewSettings, set: (patch: Partial<ViewSettings>) => void) {
     const spin = this.row("// auto_rotate", [], "", () => {});
     spin.append(cmd(`${v.autoRotate ? "[x]" : "[ ]"} on`, () => set({ autoRotate: !v.autoRotate }), v.autoRotate ? "on" : ""));
     if (v.autoRotate) {
       const step = (d: number) => set({ speed: Math.max(1, Math.min(30, v.speed + d)) });
       spin.append(cmd("<-", () => step(-1)), term(`${v.speed}°/s`, "ws-val"), cmd("->", () => step(1)), term("// after 3s idle", "ws-dim"));
     }
-    const glide = this.row("// glide", [], "", () => {});
-    glide.append(cmd(`${v.glide ? "[x]" : "[ ]"} on`, () => set({ glide: !v.glide }), v.glide ? "on" : ""), term("// keeps turning after you let go", "ws-dim"));
-    const zoom = this.row("// zoom", [], "", () => {});
+  }
+
+  private zoomSteppers(zoom: HTMLElement, v: ViewSettings, set: (patch: Partial<ViewSettings>) => void) {
     const minStep = (d: number) => set({ zoomMin: Math.max(10, Math.min(100, v.zoomMin + d)) });
     const maxStep = (d: number) => set({ zoomMax: Math.max(100, Math.min(500, v.zoomMax + d)) });
     zoom.append(
@@ -209,8 +238,6 @@ export class WallpaperSettingsPanel {
       term(`${v.zoomMax}%`, "ws-val"),
       cmd("->", () => maxStep(25)),
     );
-    const hint = this.row("// controls", [], "", () => {});
-    hint.append(term(this.item?.builtin ? "left_drag: turn | wheel: zoom" : "left_drag: turn | wheel: zoom (scenes that use the view)", "ws-dim"));
   }
 
   // ---------- [planet]: a built-in scene's own settings ----------

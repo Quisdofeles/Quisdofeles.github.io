@@ -257,6 +257,9 @@ export const api = {
   deleteFolder: (folder: string) => invoke<boolean>("delete_folder", { folder }),
   saveThumb: (id: string, stamp: string, jpeg: Uint8Array, meta: object) =>
     invoke<string | null>("save_thumb", { id, stamp, jpeg: Array.from(jpeg), meta }),
+  /** The Earth's map-tile cache (tiles.rs). */
+  setTileCap: (mb: number) => invoke("set_tile_cap", { mb }).catch(() => {}),
+  tileStats: () => invoke<{ cacheMb: number; cacheFiles: number; capMb: number; downloadedMb: number; downloads: number; hits: number }>("tile_stats"),
 };
 
 /** One pointer event from the app (input.rs → Pointer). */

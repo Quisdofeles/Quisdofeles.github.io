@@ -88,6 +88,8 @@ canvas#stage { position: fixed; inset: 0; width: 100vw; height: 100vh; display: 
 
 /* ---------- One monitor area ---------- */
 .area { position: absolute; overflow: hidden; }
+/* The Earth's imagery credit (EOX requires it to be visible): tiny, dim, bottom right. */
+.earth-credit { position: absolute; right: 16px; bottom: 6px; font-size: 10px; color: var(--ink-sym); pointer-events: none; white-space: nowrap; z-index: 0; }
 /* Light ring around the screen edge (tray setting, off by default). */
 .area.ring::after {
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 50;

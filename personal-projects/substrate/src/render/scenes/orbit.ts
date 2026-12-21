@@ -30,7 +30,8 @@ export interface ViewSettings {
 
 export const DEFAULT_VIEW: ViewSettings = { autoRotate: false, speed: 4, glide: true, zoomMin: 40, zoomMax: 250 };
 
-export const viewSettings = (s: Partial<ViewSettings> | undefined): ViewSettings => ({ ...DEFAULT_VIEW, ...(s ?? {}) });
+/** A scene may have its own defaults (the Earth zooms much closer). */
+export const viewSettings = (s: Partial<ViewSettings> | undefined, base: Partial<ViewSettings> = {}): ViewSettings => ({ ...DEFAULT_VIEW, ...base, ...(s ?? {}) });
 
 /** Seconds after the last touch before auto-rotate starts. */
 const IDLE_S = 3;
@@ -57,6 +58,12 @@ export class Orbit {
   view: CameraState;
   /** Called with the camera each frame the user moved it here (drag, glide, zoom). */
   onUserCamera: ((s: CameraState) => void) | null = null;
+  /** Drag speed (the Earth slows it near the ground so the land follows the pointer). */
+  dragScale = 1;
+  /** Extra on the yaw (the Earth: degrees of longitude get shorter towards the poles). */
+  yawScale = 1;
+  /** Zoom per wheel notch. */
+  zoomStep = 1.12;
 
   constructor(
     public settings: ViewSettings,
@@ -85,8 +92,9 @@ export class Orbit {
   /** CSS px moved since the last call. */
   dragBy(dx: number, dy: number) {
     if (!this.dragging) return;
-    this.cam.yaw -= dx * DRAG_RATE;
-    this.cam.pitch = clampPitch(this.cam.pitch + dy * DRAG_RATE);
+    const rate = DRAG_RATE * this.dragScale;
+    this.cam.yaw -= dx * rate * this.yawScale;
+    this.cam.pitch = clampPitch(this.cam.pitch + dy * rate);
     const t = performance.now();
     this.trail.push({ t, dx, dy });
     while (this.trail.length && t - this.trail[0].t > 80) this.trail.shift();
@@ -107,7 +115,8 @@ export class Orbit {
       const dx = recent.reduce((a, p) => a + p.dx, 0);
       const dy = recent.reduce((a, p) => a + p.dy, 0);
       speed = Math.hypot(dx, dy) / span;
-      if (this.settings.glide) this.vel = { yaw: (-dx * DRAG_RATE) / span, pitch: (dy * DRAG_RATE) / span };
+      const rate = DRAG_RATE * this.dragScale;
+      if (this.settings.glide) this.vel = { yaw: (-dx * rate * this.yawScale) / span, pitch: (dy * rate) / span };
     }
     this.trail = [];
     this.moved = true;
@@ -125,9 +134,23 @@ export class Orbit {
     this.bake();
     const lo = this.settings.zoomMin / 100;
     const hi = this.settings.zoomMax / 100;
-    this.zoomTo = Math.max(lo, Math.min(hi, this.zoomTo * Math.pow(1.12, -notches)));
+    this.zoomTo = Math.max(lo, Math.min(hi, this.zoomTo * Math.pow(this.zoomStep, -notches)));
     this.moved = true;
     this.touch();
+  }
+
+  /** Steer the camera from the scene itself (the Earth's tour): not a touch, not sent to the others. */
+  place(s: { yaw: number; pitch: number; zoom: number }) {
+    if (this.dragging) return;
+    this.cam.yaw = s.yaw;
+    this.cam.pitch = clampPitch(s.pitch);
+    this.cam.zoom = this.zoomTo = s.zoom;
+    this.vel = { yaw: 0, pitch: 0 };
+  }
+
+  /** True while the user is turning it or it glides. */
+  get handled() {
+    return this.dragging || Math.abs(this.vel.yaw) + Math.abs(this.vel.pitch) > 1e-3;
   }
 
   /** Another monitor's camera (sent every frame it moves there). */

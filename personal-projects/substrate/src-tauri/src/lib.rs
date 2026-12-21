@@ -16,6 +16,7 @@ mod wallpaper;
 mod weather;
 mod nowplaying;
 mod presentation;
+mod tiles;
 
 use settings::{FullscreenPause, Settings};
 use std::collections::HashMap;
@@ -361,6 +362,10 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("media", |_ctx, request, responder| {
             std::thread::spawn(move || responder.respond(media::serve(request)));
         })
+        // Map tiles for the built-in Earth, cached on disk (see tiles.rs).
+        .register_asynchronous_uri_scheme_protocol("tile", |_ctx, request, responder| {
+            std::thread::spawn(move || responder.respond(tiles::serve(request)));
+        })
         .invoke_handler(tauri::generate_handler![
             wallpaper_ready,
             log,
@@ -388,11 +393,14 @@ pub fn run() {
             media::rename_folder,
             media::delete_folder,
             presentation::presentation_video_ended,
+            tiles::tile_stats,
+            tiles::set_tile_cap,
         ])
         .setup(|app| {
             build_tray(app)?;
             register_hotkey(app)?;
             let handle = app.handle().clone();
+            tiles::init(handle.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir()).join("tiles"));
 
             // First run of an installed build: turn on "Start with Windows".
             // (Skipped in dev builds so the dev .exe never registers itself.)

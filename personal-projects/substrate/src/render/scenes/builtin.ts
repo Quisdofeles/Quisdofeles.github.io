@@ -57,6 +57,12 @@ export interface BuiltinScene {
   options?: SceneOption[];
   /** Commands in ./settings (e.g. ./scramble): run on the scene on screen. */
   commands?: string[];
+  /** Its own camera defaults ([view] tab). */
+  view?: Partial<ViewSettings>;
+  /** [view] zoom-in limit as named steps (the Earth: city .. continent), % of the scene's framing. */
+  zoomStops?: { name: string; value: number }[];
+  /** Turns by its own `spin` setting: no auto_rotate in [view]. */
+  ownSpin?: boolean;
 }
 
 export const PLANET_ID = "builtin:planet";
@@ -107,7 +113,36 @@ export const CUBE: BuiltinScene = {
   commands: ["scramble"],
 };
 
-export const BUILTIN_SCENES: BuiltinScene[] = [PLANET, CUBE];
+export const EARTH_ID = "builtin:earth";
+
+/** The Earth (v0.16): NASA night lights, EOX Sentinel-2 day imagery, live day/night line. */
+export const EARTH: BuiltinScene = {
+  id: EARTH_ID,
+  name: "earth",
+  params: [
+    { key: "spin", label: "spin", min: 0, max: 10, step: 0.1, unit: "°/s", default: 1.5 },
+    { key: "tour_speed", label: "tour_speed", min: 0.25, max: 3, step: 0.05, unit: "x", default: 1 },
+    { key: "atmosphere", label: "atmosphere", min: 0, max: 2, step: 0.05, unit: "x", default: 1 },
+    { key: "lights", label: "city_lights", min: 0, max: 3, step: 0.05, unit: "x", default: 1 },
+  ],
+  presets: [],
+  options: [
+    { key: "mode", label: "mode", choices: ["day", "night", "live"], default: "live" },
+    { key: "cache", label: "tile_cache", choices: ["256mb", "512mb", "1gb", "2gb", "4gb"], default: "1gb" },
+    { key: "tour", label: "tour", default: true },
+    { key: "clouds", label: "clouds", default: true },
+  ],
+  view: { zoomMin: 0.1, zoomMax: 150, autoRotate: false },
+  zoomStops: [
+    { name: "city", value: 0.1 },
+    { name: "region", value: 1 },
+    { name: "country", value: 5 },
+    { name: "continent", value: 20 },
+  ],
+  ownSpin: true,
+};
+
+export const BUILTIN_SCENES: BuiltinScene[] = [PLANET, CUBE, EARTH];
 
 /** A built-in scene's choices and switches, defaults filled in. */
 export function sceneOptions(scene: BuiltinScene, s: SceneSettings | undefined): Record<string, string | boolean> {
@@ -259,6 +294,12 @@ const thumbs = new Map<string, string>();
 export async function builtinThumb(id: string): Promise<string | null> {
   const have = thumbs.get(id);
   if (have) return have;
+  if (id === EARTH_ID) {
+    const { earthThumb } = await import("./earth/source");
+    const url = await earthThumb();
+    if (url) thumbs.set(id, url);
+    return url;
+  }
   if (id === CUBE_ID) {
     const { cubeThumb } = await import("./cube/view");
     const url = await cubeThumb();
